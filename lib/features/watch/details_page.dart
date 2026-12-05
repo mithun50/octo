@@ -22,6 +22,7 @@ import '../../watch/watch_providers.dart';
 import '../../watch/watch_retry.dart';
 import 'video_player_page.dart';
 import 'watch_common.dart';
+import 'watch_taste.dart';
 import 'watch_widgets.dart';
 
 /// Watched at or past this share of the duration (Requirement 23.4); the same share at which
@@ -158,6 +159,7 @@ class _DetailsPageState extends ConsumerState<DetailsPage> {
       _infoCache.put(_key, info);
       if (!mounted) return;
       setState(() => _info = Loaded(info));
+      ref.read(watchTasteProvider.notifier).record(widget.provider, info.tags, WatchTaste.opened);
       _afterInfo(info);
     } on Object catch (e) {
       if (!mounted || isCancelledError(e)) return;
@@ -286,6 +288,7 @@ class _DetailsPageState extends ConsumerState<DetailsPage> {
 
   Future<void> _play(Info info, _Playable item, {String? subtitle}) async {
     final poster = [info.poster, info.image, widget.image].firstWhere(isWebUrl, orElse: () => null);
+    ref.read(watchTasteProvider.notifier).record(widget.provider, info.tags, WatchTaste.played);
     await VideoPlayerPage.open(
       context,
       provider: widget.provider,

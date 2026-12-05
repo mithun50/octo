@@ -41,6 +41,7 @@ import 'watch_hero.dart';
 import 'watch_history.dart';
 import 'watch_home.dart';
 import 'watch_page.dart';
+import 'watch_taste.dart';
 import 'watch_widgets.dart';
 
 final _trendingTitle = RegExp(r'trend|popular|featured|\btop\b|\bhot\b', caseSensitive: false);
@@ -323,7 +324,9 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
 
   @override
   Widget build(BuildContext context) {
-    final providers = widget.providers;
+    // the providers watched most lead the hero, the mixed rows and the provider rows
+    final taste = ref.watch(watchTasteProvider);
+    final providers = taste.orderProviders(widget.providers, DateTime.now());
     final controllers = {for (final p in providers) p.id: ref.watch(watchHomeProvider(p))};
     final health = ref.watch(providerHealthProvider);
     final cont = ref.watch(continueWatchingProvider).value ?? const <ContinueItem>[];
@@ -338,7 +341,7 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
           builder: (context, _) {
             _refreshStale(controllers.values.toList());
             final model = buildMoviesHome(providers, (p) => controllers[p.id]!, health);
-            final sections = _sections(context, model, cont, watchlist, health);
+            final sections = _sections(context, model, cont, watchlist, health, taste);
             return RefreshIndicator(
               onRefresh: () => _refresh(controllers.values.toList()),
               edgeOffset: padding.top + 56,
@@ -440,6 +443,7 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
     List<ContinueItem> cont,
     List<WatchlistEntry> watchlist,
     ProviderHealth health,
+    WatchTaste taste,
   ) {
     final providers = widget.providers;
     final out = <WidgetBuilder>[];
@@ -487,6 +491,11 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
 
     // like a streaming app, the page leads with things to watch; the providers follow
     shelf(model.trending);
+    // rows picked for this user: the genres they open and play most
+    final seen = {for (final item in cont) item.entry.infoLink ?? item.entry.link};
+    for (final pick in taste.picks(model.genres, DateTime.now())) {
+      out.add((context) => _TasteShelf(pick: pick, hide: seen));
+    }
     shelf(model.latest);
     out.add(providersRow);
     shelf(model.live);
@@ -537,6 +546,49 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
       out.add((context) => _NotWorking(providers: model.failing, health: health));
     }
     return out;
+  }
+}
+
+/// "Because you watch Action": the first page of a liked genre from the provider that lists
+/// it, without what is already being watched. Shows bones while it loads and nothing at all
+/// when it fails or comes back empty: a suggestion that cannot load is not worth an error.
+class _TasteShelf extends ConsumerWidget {
+  const _TasteShelf({required this.pick, required this.hide});
+
+  final TastePick pick;
+
+  /// Links already in Continue watching.
+  final Set<String> hide;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final posts = ref.watch(tastePostsProvider(pick));
+    final header = WatchSectionHeader(
+      'Because you watch ${pick.genre}',
+      strapline: pick.provider.displayName,
+      onTap: () => pushPage(context, SeeAllPage(provider: pick.provider, catalog: pick.catalog)),
+    );
+    return posts.when(
+      loading: () => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [header, const PosterBonesRow()],
+      ),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (list) {
+        final items = [
+          for (final p in list)
+            if (!hide.contains(p.link)) ProviderPost(pick.provider, p),
+        ];
+        if (items.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            header,
+            ProviderPosterRow(items: items, onOpen: (item) => openProviderPost(context, item)),
+          ],
+        );
+      },
+    );
   }
 }
 
