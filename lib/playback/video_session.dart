@@ -71,7 +71,15 @@ class VideoSessionState {
     this.exhausted = false,
     this.switchedFrom,
     this.autoSwitches = 0,
+    this.refreshing = false,
+    this.refreshes = 0,
   });
+
+  /// Every server failed and the provider is being asked for new links (they often expire).
+  final bool refreshing;
+
+  /// How many times new links were fetched and played.
+  final int refreshes;
 
   /// The stream being played or opened.
   final int index;
@@ -144,6 +152,9 @@ class VideoSession {
   bool _disposed = false;
   int? _switchedFrom;
   int _autoSwitches = 0;
+  Future<List<VideoStream>> Function()? _refresh;
+  bool _refreshTried = false;
+  int _refreshes = 0;
 
   /// Plays [streams], starting with [startIndex] (the server remembered for
   /// this provider, else 0).
@@ -157,8 +168,12 @@ class VideoSession {
     Duration? resumeAt,
     int startIndex = 0,
     String? progressKey,
+    Future<List<VideoStream>> Function()? refresh,
   }) async {
     if (_disposed) return;
+    _refresh = refresh;
+    _refreshTried = false;
+    _refreshes = 0;
     final gen = ++_gen;
     await _closeController();
     if (gen != _gen || _disposed) return;
@@ -227,6 +242,7 @@ class VideoSession {
       retrying: retrying,
       switchedFrom: _switchedFrom,
       autoSwitches: _autoSwitches,
+      refreshes: _refreshes,
     );
     await _closeController();
     if (gen != _gen || _disposed) return;
@@ -268,6 +284,7 @@ class VideoSession {
       controller: controller,
       switchedFrom: _switchedFrom,
       autoSwitches: _autoSwitches,
+      refreshes: _refreshes,
     );
     try {
       await controller.play();
@@ -317,7 +334,39 @@ class VideoSession {
     }
   }
 
+  /// Every server failed. Links often expire, so the provider is asked for new ones once
+  /// ([start]'s `refresh`, as vega-app's "Getting a new link"); they play from where the old
+  /// ones stopped. Only when that brings nothing is the session over.
   Future<void> _giveUp(String message) async {
+    final refresh = _refresh;
+    if (refresh != null && !_refreshTried) {
+      _refreshTried = true;
+      final gen = ++_gen;
+      _state.value = VideoSessionState(
+        index: _failover?.index ?? 0,
+        error: message,
+        refreshing: true,
+        switchedFrom: _switchedFrom,
+        autoSwitches: _autoSwitches,
+        refreshes: _refreshes,
+      );
+      await _closeController();
+      var fresh = const <VideoStream>[];
+      try {
+        fresh = await refresh();
+      } on Object catch (e) {
+        _log('Getting new links failed: $e');
+      }
+      if (gen != _gen || _disposed) return;
+      if (fresh.isNotEmpty) {
+        _streams = List.unmodifiable(fresh);
+        _failover = VideoFailover(streamCount: fresh.length);
+        _switchedFrom = null;
+        _refreshes++;
+        await _open(0, at: _position);
+        return;
+      }
+    }
     final gen = ++_gen;
     _state.value = VideoSessionState(
       index: _failover?.index ?? 0,
@@ -325,6 +374,7 @@ class VideoSession {
       exhausted: true,
       switchedFrom: _switchedFrom,
       autoSwitches: _autoSwitches,
+      refreshes: _refreshes,
     );
     await _closeController();
     if (gen != _gen) return;

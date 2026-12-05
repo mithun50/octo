@@ -287,6 +287,44 @@ void main() {
       expect(state.opening, isFalse);
     });
 
+    test('when every server fails, new links are fetched once and play from the same place', () async {
+      failing.addAll([_stream(0).link, _stream(1).link]);
+      var refreshes = 0;
+      await session.start(
+        [_stream(0), _stream(1)],
+        resumeAt: const Duration(minutes: 7),
+        refresh: () async {
+          refreshes++;
+          return [_stream(2)];
+        },
+      );
+      await _settle();
+      expect(refreshes, 1);
+      var state = session.state.value;
+      expect(state.exhausted, isFalse);
+      expect(state.refreshes, 1);
+      expect(state.index, 0);
+      expect(session.streams.single.server, 'Server 2');
+      expect(created.last.seekedTo, const Duration(minutes: 7));
+
+      // the new links fail too: no second refresh
+      failing.add(_stream(2).link);
+      created.last.fail('gone');
+      await _settle();
+      state = session.state.value;
+      expect(refreshes, 1);
+      expect(state.exhausted, isTrue);
+      expect(state.error, contains('No working server'));
+    });
+
+    test('a refresh that fails or brings nothing ends in "No working server"', () async {
+      failing.addAll([_stream(0).link]);
+      await session.start([_stream(0)], refresh: () async => throw StateError('offline'));
+      await _settle();
+      expect(session.state.value.exhausted, isTrue);
+      expect(session.state.value.refreshing, isFalse);
+    });
+
     test('switchTo opens another server at the current position', () async {
       await session.start([_stream(0), _stream(1)]);
       await _settle();

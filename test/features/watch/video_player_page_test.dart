@@ -211,15 +211,33 @@ void main() {
     await tester.pumpWidget(app(repo));
     await pumpFor(tester, const Duration(milliseconds: 600));
     expect(find.text('No working server'), findsOneWidget);
-    expect(created, hasLength(4), reason: 'one retry per server');
+    // every server and its retry, then once more with the links fetched again by itself
+    expect(created, hasLength(8), reason: 'one retry per server, for the first links and the new ones');
+    expect(repo.count('streams'), 2);
 
     failing.clear();
     await tester.tap(find.text('Find servers again'));
     await pumpFor(tester, const Duration(milliseconds: 600));
-    expect(repo.count('streams'), 2);
+    expect(repo.count('streams'), 3);
     expect(find.text('No working server'), findsNothing);
     expect(created.last.stream.server, 'Alpha');
     expect(created.last.value.isPlaying, isTrue);
+    await leave(tester);
+  });
+
+  testWidgets('links that expired are fetched again by themselves and play on', (tester) async {
+    usePhoneSurface(tester);
+    failing.addAll({'Old A', 'Old B'});
+    var calls = 0;
+    final repo = FakeWatchRepository()
+      ..onStreams = (_, _) async => calls++ == 0 ? [_stream('Old A'), _stream('Old B')] : [_stream('Fresh')];
+    await tester.pumpWidget(app(repo));
+    await pumpFor(tester, const Duration(milliseconds: 600));
+    expect(repo.count('streams'), 2);
+    expect(find.text('No working server'), findsNothing);
+    expect(created.last.stream.server, 'Fresh');
+    expect(created.last.value.isPlaying, isTrue);
+    expect(find.text('No server could play this. Getting new links'), findsOneWidget);
     await leave(tester);
   });
 

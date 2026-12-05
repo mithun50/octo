@@ -169,6 +169,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   /// The video track picked, or null for automatic quality.
   String? _qualityId;
   int _seenSwitches = 0;
+  bool _refreshing = false;
   _Note? _note;
   Timer? _noteTimer;
   bool _controlsVisible = true;
@@ -287,7 +288,30 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         _subtitle = rememberedSubtitleIndex(subtitles, prefs.getString(WatchPrefs.subtitleLanguage));
       });
       // a live channel has no position worth keeping: no resume, no progress, never watched
-      await session.start(streams, startIndex: index, progressKey: live ? null : widget.link);
+      await session.start(
+        streams,
+        startIndex: index,
+        progressKey: live ? null : widget.link,
+        // when every server fails the links have often expired: fetch them again, once
+        refresh: () async {
+          final fresh = await loadStreams(
+            ref.read(watchRepositoryProvider),
+            widget.provider,
+            widget.link,
+            widget.type,
+            cancel: cancel,
+            excludedQualities: WatchPrefs.readExcludedQualities(prefs),
+          );
+          if (mounted && identical(cancel, _cancel) && fresh.isNotEmpty) {
+            setState(() {
+              _streams = Loaded(fresh);
+              _subtitles = subtitlesOf(fresh);
+              _subtitle = rememberedSubtitleIndex(_subtitles, prefs.getString(WatchPrefs.subtitleLanguage));
+            });
+          }
+          return fresh;
+        },
+      );
     } on Object catch (e) {
       if (!mounted || cancel.isCancelled || isCancelledError(e)) return;
       setState(() => _streams = Failed(e));
@@ -316,6 +340,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         if (_subtitle != null) unawaited(_applySubtitle(controller));
         unawaited(_loadTracks(controller));
       }
+    }
+    if (state.refreshing != _refreshing) {
+      _refreshing = state.refreshing;
+      if (state.refreshing) _showNote('No server could play this. Getting new links');
     }
     if (state.autoSwitches > _seenSwitches) {
       _seenSwitches = state.autoSwitches;
