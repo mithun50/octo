@@ -108,7 +108,7 @@ flutter test                                      # also runs the live network t
 
 ## Releases
 
-Pushing a tag such as `v0.1.0` builds signed APKs for every ABI and publishes a GitHub
+Versions are date based (`year.month.day`). Pushing a tag such as `v2026.12.5` builds signed APKs for every ABI and publishes a GitHub
 release with them attached. See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Disclaimer

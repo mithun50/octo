@@ -9,7 +9,7 @@ Two workflows live in `.github/workflows`.
 
 ```mermaid
 flowchart LR
-    T["git tag v0.1.0<br/>git push origin v0.1.0"] --> C{"tag equals<br/>pubspec version?"}
+    T["git tag v2026.12.5<br/>git push origin v2026.12.5"] --> C{"tag equals<br/>pubspec version?"}
     C -- no --> X[fail]
     C -- yes --> K[restore keystore from secrets]
     K --> B["build APKs<br/>arm64-v8a, armeabi-v7a, x86_64, universal"]
@@ -20,11 +20,13 @@ flowchart LR
 
 ## Cut a release
 
-1. Set `version:` in `pubspec.yaml`, for example `0.2.0+1`, and commit.
+1. Set `version:` in `pubspec.yaml` to the release date as `year.month.day`, for example
+   `2026.12.5+1` (no leading zeros), and commit. A tag can be used once, so there is
+   one release per day.
 2. Tag and push:
    ```bash
-   git tag v0.2.0
-   git push origin main v0.2.0
+   git tag v2026.12.5
+   git push origin main v2026.12.5
    ```
 3. The release appears under Releases with four APKs and `SHA256SUMS.txt`.
 

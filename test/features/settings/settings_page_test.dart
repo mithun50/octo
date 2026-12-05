@@ -39,7 +39,7 @@ void main() {
     expect(find.byType(ProfileIdCard), findsOneWidget);
     expect(find.text('PROFILE USR#12345678901'), findsOneWidget);
     expect(find.text('Total Listening\ntime'), findsOneWidget);
-    expect(find.text('0.1.0'), findsOneWidget);
+    expect(find.text(octoVersion), findsOneWidget);
     expect(find.text('About app'), findsOneWidget);
 
     // 3 h 5 min of listening reads "3h | 5m"

@@ -1,7 +1,7 @@
 name: octo
 description: "Octo: music and watch"
 publish_to: 'none'
-version: 0.1.0+1
+version: 2026.12.5+1
 
 environment:
   sdk: ^3.12.2

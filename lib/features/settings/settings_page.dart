@@ -24,8 +24,8 @@ import '../watch/watch_widgets.dart';
 import 'diagnostics_page.dart';
 import 'settings_widgets.dart';
 
-/// The app version shown on the version card (pubspec 0.1.0+1).
-const octoVersion = '0.1.0';
+/// The app version shown on the version card (the pubspec version, year.month.day).
+const octoVersion = '2026.12.5';
 
 /// What the About dialog says (Requirement 31).
 const octoDisclaimer =
