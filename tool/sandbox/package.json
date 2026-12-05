@@ -1,0 +1,17 @@
+{
+  "name": "octo-provider-sandbox",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Builds assets/sandbox/runtime.js, the provider sandbox runtime derived from vega-app@9ccc0c8 (Apache-2.0).",
+  "license": "SEE LICENSE IN NOTICE",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "smoke": "node smoke.mjs"
+  },
+  "devDependencies": {
+    "axios": "^1.13.2",
+    "cheerio": "^1.0.0-rc.10",
+    "esbuild": "^0.25.10"
+  }
+}

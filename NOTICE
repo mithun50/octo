@@ -1,0 +1,41 @@
+Octo
+Copyright (C) 2026 Octo contributors
+
+Octo is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See LICENSE.
+
+Octo includes or is derived from the following works.
+
+Mochy Music
+  https://github.com/realidkroo/Mochy-Music
+  GNU General Public License v3.0.
+  Octo's interface follows Mochy's design: layout values, motion specs,
+  onboarding flow, and the nav and transport icons in assets/icons/ were
+  taken from or ported from Mochy's sources.
+
+vega-app, commit 9ccc0c8fc9f92702fd021f1b6f67e26e30988362
+  https://github.com/vega-org/vega-app
+  Copyright vega-app contributors. Apache License, Version 2.0.
+  The provider sandbox document and worker in tool/sandbox/ and the built
+  assets/sandbox/runtime.js are derived from this commit and modified by
+  Octo. Later vega-app commits use a different license and are not used.
+  The full license text and the notices for the npm packages bundled in
+  runtime.js (axios, cheerio and their dependencies) are in
+  assets/sandbox/THIRD_PARTY_NOTICES.txt.
+
+vega-providers
+  https://github.com/Zenda-Cross/vega-providers
+  Octo does not contain provider code. On first start it adds this source
+  and downloads its providers; they run inside the sandbox. Users can remove
+  them and add other sources.
+
+Inter typeface (assets/fonts/inter/)
+  Copyright The Inter Project Authors. SIL Open Font License, Version 1.1.
+
+Octo logo (assets/brand/)
+  Supplied by the project owner.
+
+Dart and Flutter packages are listed in pubspec.yaml and pubspec.lock; their
+licenses are shown in the app under Settings > About > Licenses.

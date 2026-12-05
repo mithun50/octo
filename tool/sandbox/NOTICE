@@ -1,0 +1,70 @@
+Octo provider sandbox runtime
+=============================
+
+This directory builds assets/sandbox/runtime.js, the JavaScript that Octo
+loads into a WebView (webview_flutter) to run third-party provider modules.
+
+Derived work
+------------
+
+The sandbox document, worker, runtime support, protocol and base64 sources
+in src/ are derived from vega-app:
+
+  Project:  vega-app (https://github.com/vega-org/vega-app)
+  Commit:   9ccc0c8fc9f92702fd021f1b6f67e26e30988362
+  License:  Apache License, Version 2.0 (full text in LICENSE-vega-app.txt)
+  Copyright vega-app contributors
+
+Only that commit is used. Later vega-app commits are under a different,
+non-commercial license and no code from them is included here.
+
+Files and their upstream paths at 9ccc0c8:
+
+  src/base64.ts          src/lib/sandbox/base64.ts                    unchanged
+  src/protocol.ts        src/lib/sandbox/protocol.ts                  unchanged
+  src/runtimeSupport.ts  src/lib/sandbox/runtime/runtimeSupport.ts    import paths only
+  src/sandboxWorker.ts   src/lib/sandbox/runtime/sandboxWorker.ts     import paths only
+  src/sandboxDocument.ts src/lib/sandbox/runtime/sandboxDocument.ts   host bridge changed
+  src/tsconfig.json      src/lib/sandbox/runtime/tsconfig.json        include list only
+  build.mjs              scripts/build-sandbox-runtime.mjs            rewritten, same two
+                                                                      esbuild passes
+
+Changes made by Octo (Apache-2.0 section 4(b)):
+
+  - sandboxDocument.ts posts frames to the host with
+    window.octoSandbox.postMessage(json), the webview_flutter JavaScript
+    channel, through the new file src/octoBridge.ts, instead of
+    window.ReactNativeWebView.postMessage(json). The {type: 'ready'} frame is
+    sent as soon as window.octoSandbox.postMessage is a function; until then
+    octoBridge.ts polls every 20 ms for up to 10 s and queues up to 256
+    frames. Host to sandbox frames still arrive through
+    window.__sandboxReceive(encoded) exactly as in vega-app (base64 of the
+    JSON frame).
+  - Relative imports were adjusted for the flat src/ layout.
+  - build.mjs writes plain JavaScript to assets/sandbox/runtime.js instead of a
+    generated TypeScript module, escapes the literal sequences "<!--" and
+    "</script" (as \x3C) so the bundle can be inlined in an HTML script
+    element, and writes assets/sandbox/THIRD_PARTY_NOTICES.txt.
+
+Each derived file carries a header naming its upstream path and the changes.
+
+New files (GPL-3.0-or-later, part of Octo): src/octoBridge.ts, build.mjs,
+smoke.mjs.
+
+Bundled third-party packages
+----------------------------
+
+runtime.js bundles axios and cheerio (MIT) and their dependencies. The exact
+packages, versions and license texts are written by build.mjs to
+assets/sandbox/THIRD_PARTY_NOTICES.txt, which ships with the app.
+
+No vega-providers code is bundled. Provider modules are downloaded at run
+time from the sources the user adds.
+
+Building
+--------
+
+  cd tool/sandbox
+  npm install
+  npm run build     # writes assets/sandbox/runtime.js and THIRD_PARTY_NOTICES.txt
+  npm run smoke     # runs the bundle in Node with a simulated WebView bridge

@@ -1,0 +1,19 @@
+// Derived from vega-app@9ccc0c8 src/lib/sandbox/runtime/tsconfig.json
+// (Apache-2.0). Octo change: "include" covers the flat src/ layout.
+// Type-check only: npx tsc -p src
+{
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "es2020",
+    "moduleResolution": "bundler",
+    "lib": ["es2020", "dom", "webworker"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "types": []
+  },
+  "include": ["./**/*.ts"]
+}
