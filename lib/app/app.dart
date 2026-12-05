@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -107,6 +108,8 @@ class _OctoAppState extends ConsumerState<OctoApp> with SingleTickerProviderStat
         title: 'Octo',
         debugShowCheckedModeBanner: false,
         theme: octoTheme(),
+        // carousels and chip rows also drag with a mouse or trackpad on desktop
+        scrollBehavior: const MaterialScrollBehavior().copyWith(dragDevices: PointerDeviceKind.values.toSet()),
         routerConfig: _router,
         builder: (context, child) {
           // the system "remove animations" setting turns Octo's motion off too

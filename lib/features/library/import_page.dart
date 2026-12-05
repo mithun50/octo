@@ -75,7 +75,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     } on PlatformException catch (e) {
       if (mounted) setState(() => _fileError = e.message ?? "Couldn't read that file.");
     } on MissingPluginException {
-      if (mounted) setState(() => _fileError = 'Files can only be opened on Android.');
+      if (mounted) setState(() => _fileError = "Files can't be opened on this device.");
     }
   }
 

@@ -1,0 +1,46 @@
+name: macOS
+
+# Builds the Mac app. On the macos branch every push builds; anywhere else, run it by hand.
+on:
+  push:
+    branches: [macos]
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')"
+          app="build/macos/Build/Products/Release/Octo.app"
+          test -d "$app"
+          # not notarized: signed ad hoc so Apple silicon Macs will run it
+          codesign --force --deep --sign - --entitlements macos/Runner/Release.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir -p dist/dmg
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/octo-$version-macos.zip"
+          cp -R "$app" dist/dmg/
+          ln -s /Applications dist/dmg/Applications
+          hdiutil create -volname Octo -srcfolder dist/dmg -ov -format UDZO "dist/octo-$version-macos.dmg"
+          rm -rf dist/dmg
+          (cd dist && shasum -a 256 octo-* > SHA256SUMS-macos.txt && cat SHA256SUMS-macos.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octo-macos
+          path: dist/*
+          if-no-files-found: error

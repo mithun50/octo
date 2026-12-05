@@ -99,6 +99,20 @@ keyAlias=...
 keyPassword=...
 ```
 
+## macOS (experimental)
+
+The `macos` branch adds a Mac app. Every push to it runs the `macOS` workflow, which builds
+`Octo.app` on a Mac runner and uploads a `.dmg` and a `.zip` as the `octo-macos` artifact.
+
+The build is signed ad hoc, not notarized, so macOS blocks it on first launch. After copying
+Octo to Applications, run this once:
+
+```sh
+xattr -cr /Applications/Octo.app
+```
+
+To build it yourself on a Mac with Flutter and Xcode: `flutter build macos --release`.
+
 ## Test
 
 ```bash
