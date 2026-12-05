@@ -124,21 +124,20 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     String image = '',
     String? infoLink,
     bool? live,
-  }) =>
-      Navigator.of(context, rootNavigator: true).push<void>(
-        OctoPageRoute<void>(
-          builder: (_) => VideoPlayerPage(
-            provider: provider,
-            link: link,
-            type: type,
-            title: title,
-            subtitle: subtitle,
-            image: image,
-            infoLink: infoLink,
-            live: live,
-          ),
-        ),
-      );
+  }) => Navigator.of(context, rootNavigator: true).push<void>(
+    OctoPageRoute<void>(
+      builder: (_) => VideoPlayerPage(
+        provider: provider,
+        link: link,
+        type: type,
+        title: title,
+        subtitle: subtitle,
+        image: image,
+        infoLink: infoLink,
+        live: live,
+      ),
+    ),
+  );
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -177,6 +176,25 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   _Panel _panel = _Panel.none;
   double _speed = 1;
   Offset? _doubleTapAt;
+
+  /// The picture fills the screen (cropped) instead of fitting inside it.
+  bool _fill = false;
+
+  /// Touches are ignored until the lock is opened, for watching without stray taps.
+  bool _locked = false;
+  double _volume = 1;
+
+  /// The volume before mute, to come back to.
+  double _unmuted = 1;
+
+  /// True while a long press plays at double speed.
+  bool _boosting = false;
+  double? _dragVolume;
+
+  /// A short word in the middle of the top edge ("Volume 60%", "2x"), gone after a moment.
+  String? _hud;
+  Timer? _hudTimer;
+  final _focus = FocusNode(debugLabel: 'video player');
   int _rippleSide = 0;
   int _rippleGen = 0;
   Timer? _rippleTimer;
@@ -241,17 +259,19 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       if (!mounted || cancel.isCancelled) return;
       final live = widget.isLive;
       if (!live) {
-        unawaited(WatchHistoryStore(prefs)
-            .record(
-              provider: widget.provider,
-              link: widget.link,
-              type: widget.type,
-              title: widget.title,
-              subtitle: widget.subtitle,
-              image: widget.image,
-              infoLink: widget.infoLink,
-            )
-            .catchError((Object _) {}));
+        unawaited(
+          WatchHistoryStore(prefs)
+              .record(
+                provider: widget.provider,
+                link: widget.link,
+                type: widget.type,
+                title: widget.title,
+                subtitle: widget.subtitle,
+                image: widget.image,
+                infoLink: widget.infoLink,
+              )
+              .catchError((Object _) {}),
+        );
       }
       final remembered = prefs.getString(WatchPrefs.server(widget.provider));
       final index = remembered == null ? 0 : math.max(0, streams.indexWhere((s) => s.server == remembered));
@@ -292,6 +312,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       _qualityId = null;
       if (controller != null) {
         if (_speed != 1) controller.setPlaybackSpeed(_speed).catchError((Object _) {});
+        if (_volume != 1) controller.setVolume(_volume).catchError((Object _) {});
         if (_subtitle != null) unawaited(_applySubtitle(controller));
         unawaited(_loadTracks(controller));
       }
@@ -329,6 +350,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _hideTimer?.cancel();
     _rippleTimer?.cancel();
     _noteTimer?.cancel();
+    _hudTimer?.cancel();
+    _focus.dispose();
     final session = _session;
     if (session != null) {
       session.state.removeListener(_onSession);
@@ -379,10 +402,110 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _poke();
   }
 
+  void _showHud(String text) {
+    _hudTimer?.cancel();
+    setState(() => _hud = text);
+    _hudTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _hud = null);
+    });
+  }
+
+  void _setVolume(double volume, {bool show = true}) {
+    final v = volume.clamp(0.0, 1.0);
+    _volume = v;
+    if (v > 0) _unmuted = v;
+    _controller?.setVolume(v).catchError((Object _) {});
+    if (show) _showHud(v == 0 ? 'Muted' : 'Volume ${(v * 100).round()}%');
+  }
+
+  void _toggleMute() => _setVolume(_volume > 0 ? 0 : (_unmuted > 0 ? _unmuted : 1));
+
+  void _toggleFill() {
+    setState(() => _fill = !_fill);
+    _showHud(_fill ? 'Fill screen' : 'Fit to screen');
+    _poke();
+  }
+
+  void _setLocked(bool locked) {
+    setState(() {
+      _locked = locked;
+      _panel = _Panel.none;
+      _controlsVisible = true;
+    });
+    _showHud(locked ? 'Locked' : 'Unlocked');
+    _scheduleHide();
+  }
+
+  /// A long press plays at double speed until the finger lifts.
+  void _boost(bool on) {
+    if (_locked || widget.isLive || _boosting == on) return;
+    final c = _controller;
+    if (c == null || !c.value.isInitialized || (on && !c.value.isPlaying)) return;
+    _boosting = on;
+    c.setPlaybackSpeed(on ? 2 : _speed).catchError((Object _) {});
+    _hudTimer?.cancel();
+    setState(() => _hud = on ? '2x' : null);
+  }
+
+  /// A vertical drag on the right half changes the volume: a full screen height is the range.
+  void _onDragStart(DragStartDetails d) {
+    final width = MediaQuery.sizeOf(context).width;
+    _dragVolume = !_locked && d.localPosition.dx > width / 2 ? _volume : null;
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    final start = _dragVolume;
+    final height = MediaQuery.sizeOf(context).height;
+    if (start == null || height <= 0) return;
+    _dragVolume = (start - d.delta.dy / (height * 0.7)).clamp(0.0, 1.0);
+    _setVolume(_dragVolume!);
+  }
+
+  /// Keys for a keyboard or a remote: space or K play and pause, the arrows seek and change the
+  /// volume, M mutes, F fills the screen, Escape goes back.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      if (_panel != _Panel.none) {
+        setState(() => _panel = _Panel.none);
+      } else {
+        Navigator.of(context).maybePop();
+      }
+      return KeyEventResult.handled;
+    }
+    if (_locked) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyK || key == LogicalKeyboardKey.mediaPlayPause) {
+      if (event is KeyDownEvent) _togglePlay();
+    } else if (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.keyJ) {
+      if (!widget.isLive) {
+        _seekBy(-_seekStep);
+        _showRipple(-1);
+      }
+    } else if (key == LogicalKeyboardKey.arrowRight || key == LogicalKeyboardKey.keyL) {
+      if (!widget.isLive) {
+        _seekBy(_seekStep);
+        _showRipple(1);
+      }
+    } else if (key == LogicalKeyboardKey.arrowUp) {
+      _setVolume(_volume + 0.1);
+    } else if (key == LogicalKeyboardKey.arrowDown) {
+      _setVolume(_volume - 0.1);
+    } else if (key == LogicalKeyboardKey.keyM) {
+      if (event is KeyDownEvent) _toggleMute();
+    } else if (key == LogicalKeyboardKey.keyF) {
+      if (event is KeyDownEvent) _toggleFill();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    _poke();
+    return KeyEventResult.handled;
+  }
+
   void _onDoubleTap() {
     final at = _doubleTapAt;
     final width = MediaQuery.sizeOf(context).width;
-    if (at == null || width <= 0) return;
+    if (at == null || width <= 0 || _locked) return;
     if (widget.isLive) {
       _togglePlay();
       return;
@@ -578,135 +701,217 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     final exhausted = sessionState?.exhausted ?? false;
     final subtitle = _subtitle;
     final note = _note;
+    final hud = _hud;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
-      child: Material(
-        color: Colors.black,
-        child: BackdropGroup(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (controller != null && controller.value.isInitialized)
-                Center(
-                  child: AspectRatio(
-                    aspectRatio: controller.value.aspectRatio <= 0 ? 16 / 9 : controller.value.aspectRatio,
-                    child: VideoPlayer(controller),
-                  ),
-                ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _toggleControls,
-                onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
-                onDoubleTap: _onDoubleTap,
-              ),
-              if (controller != null && !exhausted && subtitle != null)
-                Positioned(
-                  left: 32,
-                  right: 32,
-                  bottom: _controlsVisible ? 118 : 28,
-                  child: IgnorePointer(child: _Captions(controller: controller)),
-                ),
-              if (_rippleSide != 0) _SeekRipple(key: ValueKey(_rippleGen), side: _rippleSide),
-              if (controller != null && !exhausted) _BufferingSpinner(controller: controller),
-              if (controller == null || exhausted)
-                _StatusView(
-                  streams: streams,
-                  attempt: _attempt,
-                  state: sessionState,
-                  current: current,
-                  onRetry: _restart,
-                  onPick: _pickServer,
-                  onBack: () => Navigator.of(context).maybePop(),
-                ),
-              IgnorePointer(
-                ignoring: !_controlsVisible,
-                child: AnimatedOpacity(
-                  opacity: _controlsVisible ? 1 : 0,
-                  duration: OctoMotion.ms(220),
-                  child: _Controls(
-                    live: widget.isLive,
-                    title: widget.title,
-                    subtitle: widget.subtitle,
-                    badge: current == null ? null : streamBadge(current),
-                    controller: exhausted ? null : controller,
-                    serverName: current?.server,
-                    speed: _speed,
-                    hasServers: list.isNotEmpty,
-                    subtitleName: _subtitles.isEmpty
-                        ? null
-                        : (subtitle == null || subtitle >= _subtitles.length ? 'Off' : subtitleLabel(_subtitles[subtitle], subtitle)),
-                    onBack: () => Navigator.of(context).maybePop(),
-                    onTogglePlay: _togglePlay,
-                    onSeekBy: (d) {
-                      _seekBy(d);
-                      _poke();
-                    },
-                    onInteract: _poke,
-                    onServers: () => _openPanel(_Panel.servers),
-                    onSubtitles: () => _openPanel(_Panel.subtitles),
-                    audioName: _audioName,
-                    onAudio: () => _openPanel(_Panel.audio),
-                    qualityName: _qualityName,
-                    onQuality: () => _openPanel(_Panel.quality),
-                    onSpeed: () => _openPanel(_Panel.speed),
-                  ),
-                ),
-              ),
-              if (note != null && _panel == _Panel.none)
-                Positioned(
-                  top: MediaQuery.paddingOf(context).top + 64,
-                  left: 24,
-                  right: 24,
-                  child: Center(
-                    child: _NoteBanner(
-                      text: note.text,
-                      onServers: note.servers && list.isNotEmpty
-                          ? () {
-                              _hideNote();
-                              _openPanel(_Panel.servers);
-                            }
-                          : null,
+      child: Focus(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: Material(
+          color: Colors.black,
+          child: BackdropGroup(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (controller != null && controller.value.isInitialized)
+                  if (_fill && controller.value.size.width > 0 && controller.value.size.height > 0)
+                    // cropped to cover the screen, for films narrower or wider than it
+                    ClipRect(
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          width: controller.value.size.width,
+                          height: controller.value.size.height,
+                          child: VideoPlayer(controller),
+                        ),
+                      ),
+                    )
+                  else
+                    Center(
+                      child: AspectRatio(
+                        aspectRatio: controller.value.aspectRatio <= 0 ? 16 / 9 : controller.value.aspectRatio,
+                        child: VideoPlayer(controller),
+                      ),
                     ),
-                  ),
-                ),
-              if (_panel != _Panel.none) ...[
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    setState(() => _panel = _Panel.none);
-                    _scheduleHide();
-                  },
-                  child: const ColoredBox(color: Color(0x4D000000)),
+                  onTap: _toggleControls,
+                  onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
+                  onDoubleTap: _onDoubleTap,
+                  onLongPressStart: (_) => _boost(true),
+                  onLongPressEnd: (_) => _boost(false),
+                  onLongPressCancel: () => _boost(false),
+                  onVerticalDragStart: _onDragStart,
+                  onVerticalDragUpdate: _onDragUpdate,
+                  onVerticalDragEnd: (_) => _dragVolume = null,
                 ),
-                Positioned(
-                  top: 12,
-                  bottom: 12,
-                  right: 12,
-                  width: math.min(360, MediaQuery.sizeOf(context).width - 24),
-                  child: SafeArea(
-                    left: false,
-                    child: switch (_panel) {
-                      _Panel.servers => _ServerPanel(
+                if (controller != null && !exhausted && subtitle != null)
+                  Positioned(
+                    left: 32,
+                    right: 32,
+                    bottom: _controlsVisible ? 118 : 28,
+                    child: IgnorePointer(child: _Captions(controller: controller)),
+                  ),
+                if (_rippleSide != 0) _SeekRipple(key: ValueKey(_rippleGen), side: _rippleSide),
+                if (controller != null && !exhausted) _BufferingSpinner(controller: controller),
+                if (controller == null || exhausted)
+                  _StatusView(
+                    streams: streams,
+                    attempt: _attempt,
+                    state: sessionState,
+                    current: current,
+                    onRetry: _restart,
+                    onPick: _pickServer,
+                    onBack: () => Navigator.of(context).maybePop(),
+                  ),
+                if (_locked)
+                  // only the way out is offered while locked
+                  IgnorePointer(
+                    ignoring: !_controlsVisible,
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 1 : 0,
+                      duration: OctoMotion.ms(220),
+                      child: SafeArea(
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 20),
+                            child: _GlassPill(
+                              icon: Icons.lock_open_rounded,
+                              label: 'Unlock',
+                              onTap: () => _setLocked(false),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  IgnorePointer(
+                    ignoring: !_controlsVisible,
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 1 : 0,
+                      duration: OctoMotion.ms(220),
+                      child: _Controls(
+                        fill: _fill,
+                        muted: _volume == 0,
+                        onToggleFill: _toggleFill,
+                        onToggleMute: () {
+                          _toggleMute();
+                          _poke();
+                        },
+                        onLock: () => _setLocked(true),
+                        live: widget.isLive,
+                        title: widget.title,
+                        subtitle: widget.subtitle,
+                        badge: current == null ? null : streamBadge(current),
+                        controller: exhausted ? null : controller,
+                        serverName: current?.server,
+                        speed: _speed,
+                        hasServers: list.isNotEmpty,
+                        subtitleName: _subtitles.isEmpty
+                            ? null
+                            : (subtitle == null || subtitle >= _subtitles.length
+                                  ? 'Off'
+                                  : subtitleLabel(_subtitles[subtitle], subtitle)),
+                        onBack: () => Navigator.of(context).maybePop(),
+                        onTogglePlay: _togglePlay,
+                        onSeekBy: (d) {
+                          _seekBy(d);
+                          _poke();
+                        },
+                        onInteract: _poke,
+                        onServers: () => _openPanel(_Panel.servers),
+                        onSubtitles: () => _openPanel(_Panel.subtitles),
+                        audioName: _audioName,
+                        onAudio: () => _openPanel(_Panel.audio),
+                        qualityName: _qualityName,
+                        onQuality: () => _openPanel(_Panel.quality),
+                        onSpeed: () => _openPanel(_Panel.speed),
+                      ),
+                    ),
+                  ),
+                if (hud != null)
+                  Positioned(
+                    top: MediaQuery.paddingOf(context).top + 18,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: const Color(0xB3000000),
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Text(
+                            hud,
+                            style: octoText(14, 18, weight: FontWeight.w600, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (note != null && _panel == _Panel.none)
+                  Positioned(
+                    top: MediaQuery.paddingOf(context).top + 64,
+                    left: 24,
+                    right: 24,
+                    child: Center(
+                      child: _NoteBanner(
+                        text: note.text,
+                        onServers: note.servers && list.isNotEmpty
+                            ? () {
+                                _hideNote();
+                                _openPanel(_Panel.servers);
+                              }
+                            : null,
+                      ),
+                    ),
+                  ),
+                if (_panel != _Panel.none) ...[
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      setState(() => _panel = _Panel.none);
+                      _scheduleHide();
+                    },
+                    child: const ColoredBox(color: Color(0x4D000000)),
+                  ),
+                  Positioned(
+                    top: 12,
+                    bottom: 12,
+                    right: 12,
+                    width: math.min(360, MediaQuery.sizeOf(context).width - 24),
+                    child: SafeArea(
+                      left: false,
+                      child: switch (_panel) {
+                        _Panel.servers => _ServerPanel(
                           streams: list,
                           current: sessionState?.index ?? 0,
                           onPick: _pickServer,
                           onClose: () => setState(() => _panel = _Panel.none),
                         ),
-                      _Panel.subtitles => _SubtitlePanel(
+                        _Panel.subtitles => _SubtitlePanel(
                           tracks: _subtitles,
                           current: subtitle,
                           onPick: _pickSubtitle,
                           onClose: () => setState(() => _panel = _Panel.none),
                         ),
-                      _Panel.audio => _ChoicePanel(
+                        _Panel.audio => _ChoicePanel(
                           title: 'Audio',
                           onClose: () => setState(() => _panel = _Panel.none),
                           choices: [
                             for (var i = 0; i < _audio.length; i++)
-                              (label: audioTrackLabel(_audio[i], i), selected: _audio[i].isSelected, onTap: () => _pickAudio(i)),
+                              (
+                                label: audioTrackLabel(_audio[i], i),
+                                selected: _audio[i].isSelected,
+                                onTap: () => _pickAudio(i),
+                              ),
                           ],
                         ),
-                      _Panel.quality => _ChoicePanel(
+                        _Panel.quality => _ChoicePanel(
                           title: 'Quality',
                           onClose: () => setState(() => _panel = _Panel.none),
                           choices: [
@@ -719,16 +924,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
                               ),
                           ],
                         ),
-                      _ => _SpeedPanel(
+                        _ => _SpeedPanel(
                           speed: _speed,
                           onPick: _pickSpeed,
                           onClose: () => setState(() => _panel = _Panel.none),
                         ),
-                    },
+                      },
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -786,7 +992,12 @@ class _NoteBanner extends StatelessWidget {
             const Icon(Icons.info_outline_rounded, size: 18, color: Colors.white),
             const SizedBox(width: 10),
             Flexible(
-              child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: octoText(14, 19, color: Colors.white)),
+              child: Text(
+                text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: octoText(14, 19, color: Colors.white),
+              ),
             ),
             if (onServers != null) ...[
               const SizedBox(width: 10),
@@ -812,7 +1023,10 @@ class _BufferingSpinner extends StatelessWidget {
         valueListenable: controller,
         builder: (context, v, _) => v.isBuffering
             ? const Center(
-                child: SizedBox.square(dimension: 36, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)),
+                child: SizedBox.square(
+                  dimension: 36,
+                  child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+                ),
               )
             : const SizedBox.shrink(),
       ),
@@ -844,7 +1058,9 @@ class _StatusView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = state;
-    final list = streams is Loaded<List<VideoStream>> ? (streams as Loaded<List<VideoStream>>).value : const <VideoStream>[];
+    final list = streams is Loaded<List<VideoStream>>
+        ? (streams as Loaded<List<VideoStream>>).value
+        : const <VideoStream>[];
     if (streams is Failed<List<VideoStream>>) {
       final failed = streams as Failed<List<VideoStream>>;
       return _message(
@@ -889,7 +1105,12 @@ class _StatusView extends StatelessWidget {
                   runSpacing: 12,
                   alignment: WrapAlignment.center,
                   children: [
-                    WatchPillButton(label: 'Find servers again', icon: Icons.refresh_rounded, filled: true, onTap: onRetry),
+                    WatchPillButton(
+                      label: 'Find servers again',
+                      icon: Icons.refresh_rounded,
+                      filled: true,
+                      onTap: onRetry,
+                    ),
                     WatchPillButton(label: 'Back', dark: true, onTap: onBack),
                   ],
                 ),
@@ -914,7 +1135,10 @@ class _StatusView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const SizedBox.square(dimension: 36, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)),
+            const SizedBox.square(
+              dimension: 36,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+            ),
             const SizedBox(height: 16),
             Text(title, style: octoText(15, 20, color: Colors.white)),
             if (s?.error != null) ...[
@@ -944,7 +1168,11 @@ class _StatusView extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(title, textAlign: TextAlign.center, style: octoText(22, 28, weight: FontWeight.w700, color: Colors.white)),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: octoText(22, 28, weight: FontWeight.w700, color: Colors.white),
+              ),
               const SizedBox(height: 8),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 460),
@@ -990,7 +1218,19 @@ class _Controls extends StatelessWidget {
     this.onAudio,
     this.onQuality,
     required this.onSpeed,
+    this.fill = false,
+    this.muted = false,
+    this.onToggleFill,
+    this.onToggleMute,
+    this.onLock,
   });
+
+  /// The picture is cropped to fill the screen.
+  final bool fill;
+  final bool muted;
+  final VoidCallback? onToggleFill;
+  final VoidCallback? onToggleMute;
+  final VoidCallback? onLock;
 
   /// A live stream: no seek bar, no skips, a LIVE badge.
   final bool live;
@@ -1058,13 +1298,23 @@ class _Controls extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: octoText(17, 22, weight: FontWeight.w700, color: Colors.white)),
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: octoText(17, 22, weight: FontWeight.w700, color: Colors.white),
+                          ),
                           if (sub != null && sub.isNotEmpty)
-                            Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: octoText(13, 18, color: const Color(0xB3FFFFFF))),
+                            Text(
+                              sub,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: octoText(13, 18, color: const Color(0xB3FFFFFF)),
+                            ),
                         ],
                       ),
                     ),
-                    if (badge != null && badge!.isNotEmpty)
+                    if (badge != null && badge!.isNotEmpty && MediaQuery.sizeOf(context).width >= 400)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
@@ -1072,6 +1322,22 @@ class _Controls extends StatelessWidget {
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(badge!, style: octoText(12, 16, color: Colors.white)),
+                      ),
+                    if (c != null && onToggleMute != null)
+                      WatchIconButton(
+                        icon: muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                        label: muted ? 'Unmute' : 'Mute',
+                        size: 40,
+                        color: const Color(0x4D000000),
+                        onTap: onToggleMute,
+                      ),
+                    if (c != null && onLock != null)
+                      WatchIconButton(
+                        icon: Icons.lock_outline_rounded,
+                        label: 'Lock the screen',
+                        size: 40,
+                        color: const Color(0x4D000000),
+                        onTap: onLock,
                       ),
                   ],
                 ),
@@ -1087,13 +1353,21 @@ class _Controls extends StatelessWidget {
                               child: SizedBox(
                                 width: box.maxWidth,
                                 height: 72,
-                                child: _Transport(controller: c, live: live, onTogglePlay: onTogglePlay, onSeekBy: onSeekBy),
+                                child: _Transport(
+                                  controller: c,
+                                  live: live,
+                                  onTogglePlay: onTogglePlay,
+                                  onSeekBy: onSeekBy,
+                                ),
                               ),
                             ),
                           ),
                         ),
                 ),
-                if (c != null && live) const _LiveBar() else if (c != null) _SeekBar(controller: c, onInteract: onInteract),
+                if (c != null && live)
+                  const _LiveBar()
+                else if (c != null)
+                  _SeekBar(controller: c, onInteract: onInteract),
                 const SizedBox(height: 8),
                 // wraps onto a second line on narrow screens instead of overflowing
                 Align(
@@ -1103,7 +1377,11 @@ class _Controls extends StatelessWidget {
                     spacing: 10,
                     children: [
                       if (hasServers)
-                        _GlassPill(icon: Icons.dns_rounded, label: serverName == null || serverName!.isEmpty ? 'Server' : serverName!, onTap: onServers),
+                        _GlassPill(
+                          icon: Icons.dns_rounded,
+                          label: serverName == null || serverName!.isEmpty ? 'Server' : serverName!,
+                          onTap: onServers,
+                        ),
                       if (subtitleName != null)
                         _GlassPill(
                           icon: Icons.closed_caption_rounded,
@@ -1112,10 +1390,32 @@ class _Controls extends StatelessWidget {
                           semanticLabel: 'Subtitles $subtitleName',
                         ),
                       if (audioName != null && onAudio != null)
-                        _GlassPill(icon: Icons.audiotrack_rounded, label: audioName!, onTap: onAudio!, semanticLabel: 'Audio $audioName'),
+                        _GlassPill(
+                          icon: Icons.audiotrack_rounded,
+                          label: audioName!,
+                          onTap: onAudio!,
+                          semanticLabel: 'Audio $audioName',
+                        ),
                       if (qualityName != null && onQuality != null)
-                        _GlassPill(icon: Icons.high_quality_rounded, label: qualityName!, onTap: onQuality!, semanticLabel: 'Quality $qualityName'),
-                      _GlassPill(icon: Icons.speed_rounded, label: speedLabel, onTap: onSpeed, semanticLabel: 'Speed $speedLabel'),
+                        _GlassPill(
+                          icon: Icons.high_quality_rounded,
+                          label: qualityName!,
+                          onTap: onQuality!,
+                          semanticLabel: 'Quality $qualityName',
+                        ),
+                      _GlassPill(
+                        icon: Icons.speed_rounded,
+                        label: speedLabel,
+                        onTap: onSpeed,
+                        semanticLabel: 'Speed $speedLabel',
+                      ),
+                      if (c != null && onToggleFill != null)
+                        _GlassPill(
+                          icon: fill ? Icons.fit_screen_rounded : Icons.aspect_ratio_rounded,
+                          label: fill ? 'Fill' : 'Fit',
+                          onTap: onToggleFill!,
+                          semanticLabel: fill ? 'Picture fills the screen' : 'Picture fits the screen',
+                        ),
                     ],
                   ),
                 ),
@@ -1139,37 +1439,49 @@ class _Transport extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 40dp between the glyphs, less on a narrow portrait screen so the three 72dp targets fit
-    return LayoutBuilder(builder: (context, constraints) {
-      final gap = ((constraints.maxWidth - 72 * 3) / 2).clamp(0.0, 40.0);
-      final play = ValueListenableBuilder<VideoPlayerValue>(
-        valueListenable: controller,
-        builder: (context, v, _) => _Glyph(
-          asset: v.isPlaying ? 'pause' : 'play',
-          size: 46,
-          label: v.isPlaying ? 'Pause' : 'Play',
-          onTap: onTogglePlay,
-        ),
-      );
-      if (live) return Center(child: play);
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          _Glyph(asset: 'skip_previous', size: 30, label: 'Back 10 seconds', onTap: () => onSeekBy(const Duration(seconds: -10))),
-          SizedBox(width: gap),
-          ValueListenableBuilder<VideoPlayerValue>(
-            valueListenable: controller,
-            builder: (context, v, _) => _Glyph(
-              asset: v.isPlaying ? 'pause' : 'play',
-              size: 46,
-              label: v.isPlaying ? 'Pause' : 'Play',
-              onTap: onTogglePlay,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final gap = ((constraints.maxWidth - 72 * 3) / 2).clamp(0.0, 40.0);
+        final play = ValueListenableBuilder<VideoPlayerValue>(
+          valueListenable: controller,
+          builder: (context, v, _) => _Glyph(
+            asset: v.isPlaying ? 'pause' : 'play',
+            size: 46,
+            label: v.isPlaying ? 'Pause' : 'Play',
+            onTap: onTogglePlay,
           ),
-          SizedBox(width: gap),
-          _Glyph(asset: 'skip_next', size: 30, label: 'Forward 10 seconds', onTap: () => onSeekBy(const Duration(seconds: 10))),
-        ],
-      );
-    });
+        );
+        if (live) return Center(child: play);
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _Glyph(
+              asset: 'skip_previous',
+              size: 30,
+              label: 'Back 10 seconds',
+              onTap: () => onSeekBy(const Duration(seconds: -10)),
+            ),
+            SizedBox(width: gap),
+            ValueListenableBuilder<VideoPlayerValue>(
+              valueListenable: controller,
+              builder: (context, v, _) => _Glyph(
+                asset: v.isPlaying ? 'pause' : 'play',
+                size: 46,
+                label: v.isPlaying ? 'Pause' : 'Play',
+                onTap: onTogglePlay,
+              ),
+            ),
+            SizedBox(width: gap),
+            _Glyph(
+              asset: 'skip_next',
+              size: 30,
+              label: 'Forward 10 seconds',
+              onTap: () => onSeekBy(const Duration(seconds: 10)),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -1221,7 +1533,10 @@ class _LiveBar extends StatelessWidget {
               child: SizedBox.square(dimension: 8),
             ),
             const SizedBox(width: 8),
-            Text('LIVE', style: octoText(13, 18, weight: FontWeight.w700, color: Colors.white)),
+            Text(
+              'LIVE',
+              style: octoText(13, 18, weight: FontWeight.w700, color: Colors.white),
+            ),
           ],
         ),
       ),
@@ -1318,7 +1633,10 @@ class _SeekBarState extends State<_SeekBar> {
                 Text(formatVideoTime(position), style: octoText(12, 16, color: const Color(0xD9FFFFFF))),
                 const Spacer(),
                 // an unknown length (a stream without one) shows no end time
-                Text(ms <= 0 ? '--:--' : formatVideoTime(duration), style: octoText(12, 16, color: const Color(0xD9FFFFFF))),
+                Text(
+                  ms <= 0 ? '--:--' : formatVideoTime(duration),
+                  style: octoText(12, 16, color: const Color(0xD9FFFFFF)),
+                ),
               ],
             ),
           ],
@@ -1385,7 +1703,12 @@ class _GlassPill extends StatelessWidget {
                   const SizedBox(width: 8),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 180),
-                    child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: octoText(14, 20, color: Colors.white)),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: octoText(14, 20, color: Colors.white),
+                    ),
                   ),
                 ],
               ),
@@ -1416,8 +1739,19 @@ class _SidePanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(20, 8, 4, 0),
             child: Row(
               children: [
-                Expanded(child: Text(title, style: octoText(17, 22, weight: FontWeight.w700, color: Colors.white))),
-                WatchIconButton(icon: Icons.close_rounded, label: 'Close', size: 32, color: Colors.transparent, onTap: onClose),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: octoText(17, 22, weight: FontWeight.w700, color: Colors.white),
+                  ),
+                ),
+                WatchIconButton(
+                  icon: Icons.close_rounded,
+                  label: 'Close',
+                  size: 32,
+                  color: Colors.transparent,
+                  onTap: onClose,
+                ),
               ],
             ),
           ),
@@ -1487,7 +1821,12 @@ class _ServerRow extends StatelessWidget {
                   style: octoText(15, 20, color: Colors.white),
                 ),
                 if (details.isNotEmpty)
-                  Text(details, maxLines: 1, overflow: TextOverflow.ellipsis, style: octoText(12, 16, color: const Color(0x99FFFFFF))),
+                  Text(
+                    details,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: octoText(12, 16, color: const Color(0x99FFFFFF)),
+                  ),
                 if (unsupported != null)
                   Text(
                     stream.drm != null ? 'DRM, not supported yet' : 'Not supported',
@@ -1532,7 +1871,9 @@ class _SpeedPanel extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Expanded(child: Text(s == 1 ? 'Normal' : '${s}x', style: octoText(15, 20, color: Colors.white))),
+                  Expanded(
+                    child: Text(s == 1 ? 'Normal' : '${s}x', style: octoText(15, 20, color: Colors.white)),
+                  ),
                   if (s == speed) const Icon(Icons.check_rounded, size: 20, color: Colors.white),
                 ],
               ),
@@ -1572,7 +1913,12 @@ class _ChoicePanel extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(c.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: octoText(15, 20, color: Colors.white)),
+                    child: Text(
+                      c.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: octoText(15, 20, color: Colors.white),
+                    ),
                   ),
                   if (c.selected) const Icon(Icons.check_rounded, size: 20, color: Colors.white),
                 ],
@@ -1608,7 +1954,12 @@ class _SubtitlePanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: octoText(15, 20, color: Colors.white)),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: octoText(15, 20, color: Colors.white),
+                ),
                 if (detail != null) Text(detail, style: octoText(12, 16, color: OctoColors.error)),
               ],
             ),
@@ -1686,7 +2037,11 @@ class _SeekRipple extends StatelessWidget {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(side < 0 ? Icons.fast_rewind_rounded : Icons.fast_forward_rounded, size: 32, color: Colors.white),
+                          Icon(
+                            side < 0 ? Icons.fast_rewind_rounded : Icons.fast_forward_rounded,
+                            size: 32,
+                            color: Colors.white,
+                          ),
                           const SizedBox(height: 4),
                           Text('10 s', style: octoText(14, 18, color: Colors.white)),
                         ],
