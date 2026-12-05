@@ -108,6 +108,59 @@ class WatchlistEntry {
       );
 }
 
+/// A playlist kept on the device: imported from another service, by link or file.
+@immutable
+class LibraryPlaylist {
+  const LibraryPlaylist({
+    required this.id,
+    required this.name,
+    required this.songs,
+    required this.at,
+    this.cover,
+    this.source,
+    this.url,
+  });
+
+  final String id;
+  final String name;
+  final List<SongItem> songs;
+  final DateTime at;
+
+  /// The playlist's own cover on its service; the first song's cover stands in without one.
+  final String? cover;
+
+  /// The key of the service it came from (`ImportSource.key`), null for a plain file.
+  final String? source;
+
+  /// The share link it was read from. Importing the same link again replaces the playlist.
+  final String? url;
+
+  String? get artwork => cover ?? (songs.isEmpty ? null : songs.first.thumbnail);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'songs': [for (final s in songs) songToJson(s)],
+        'at': at.millisecondsSinceEpoch,
+        'cover': ?cover,
+        'source': ?source,
+        'url': ?url,
+      };
+
+  static LibraryPlaylist fromJson(Map<String, dynamic> j) => LibraryPlaylist(
+        id: j['id'] as String,
+        name: j['name'] as String? ?? '',
+        songs: [
+          for (final s in (j['songs'] as List? ?? const []))
+            if (s is Map && s['id'] is String) songFromJson(s.cast<String, dynamic>()),
+        ],
+        at: DateTime.fromMillisecondsSinceEpoch(j['at'] as int? ?? 0),
+        cover: j['cover'] as String?,
+        source: j['source'] as String?,
+        url: j['url'] as String?,
+      );
+}
+
 /// The whole local library. Immutable; [LibraryStore] publishes a new one on every change.
 @immutable
 class LibraryState {
@@ -118,7 +171,11 @@ class LibraryState {
     this.watchlist = const [],
     this.searches = const [],
     this.skips = const [],
+    this.playlists = const [],
   });
+
+  /// Imported playlists, newest first.
+  final List<LibraryPlaylist> playlists;
 
   /// Early skips, newest first, at most [LibraryStore.maxSkips].
   final List<SkipEvent> skips;
@@ -138,6 +195,13 @@ class LibraryState {
   bool follows(String artistId) => artists.any((a) => a.id == artistId);
   bool inWatchlist(String key) => watchlist.any((w) => w.key == key);
 
+  LibraryPlaylist? playlist(String id) {
+    for (final p in playlists) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
   int get totalListenMs => history.fold(0, (sum, e) => sum + e.playedMs);
 
   /// Distinct songs in the order they were last played.
@@ -153,6 +217,7 @@ class LibraryState {
     List<WatchlistEntry>? watchlist,
     List<String>? searches,
     List<SkipEvent>? skips,
+    List<LibraryPlaylist>? playlists,
   }) =>
       LibraryState(
         liked: liked ?? this.liked,
@@ -161,6 +226,7 @@ class LibraryState {
         watchlist: watchlist ?? this.watchlist,
         searches: searches ?? this.searches,
         skips: skips ?? this.skips,
+        playlists: playlists ?? this.playlists,
       );
 
   Map<String, dynamic> toJson() => {
@@ -171,6 +237,7 @@ class LibraryState {
         'watchlist': [for (final w in watchlist) w.toJson()],
         'searches': searches,
         'skips': [for (final s in skips) s.toJson()],
+        'playlists': [for (final p in playlists) p.toJson()],
       };
 
   static LibraryState fromJson(Map<String, dynamic> j) {
@@ -193,6 +260,7 @@ class LibraryState {
       watchlist: list('watchlist', WatchlistEntry.fromJson),
       searches: [for (final s in (j['searches'] as List? ?? const [])) if (s is String) s],
       skips: list('skips', SkipEvent.fromJson),
+      playlists: list('playlists', LibraryPlaylist.fromJson),
     );
   }
 }
@@ -248,6 +316,7 @@ class LibraryStore extends Notifier<LibraryState> {
           watchlist: [...now.watchlist, ...loaded.watchlist.where((w) => !now.inWatchlist(w.key))],
           searches: [...now.searches, ...loaded.searches.where((s) => !now.searches.contains(s))],
           skips: [...now.skips, ...loaded.skips],
+          playlists: [...now.playlists, ...loaded.playlists.where((p) => now.playlist(p.id) == null)],
         );
       }
     } catch (e) {
@@ -292,6 +361,41 @@ class LibraryStore extends Notifier<LibraryState> {
         : [song, ...state.liked];
     _changed(state.copyWith(liked: liked));
   }
+
+  /// Adds [songs] to the liked songs, in their order, on top. Songs already liked stay put.
+  /// Returns how many were new.
+  int likeAll(List<SongItem> songs) {
+    final seen = {for (final s in state.liked) s.id};
+    final fresh = [for (final s in songs) if (seen.add(s.id)) s];
+    if (fresh.isNotEmpty) _changed(state.copyWith(liked: [...fresh, ...state.liked]));
+    return fresh.length;
+  }
+
+  /// Saves [playlist] on top. One read from the same link before is replaced, keeping its id.
+  LibraryPlaylist savePlaylist(LibraryPlaylist playlist) {
+    final url = playlist.url;
+    LibraryPlaylist? old;
+    if (url != null) {
+      for (final p in state.playlists) {
+        if (p.url == url) old = p;
+      }
+    }
+    final saved = old == null
+        ? playlist
+        : LibraryPlaylist(
+            id: old.id,
+            name: playlist.name,
+            songs: playlist.songs,
+            at: playlist.at,
+            cover: playlist.cover,
+            source: playlist.source,
+            url: url,
+          );
+    _changed(state.copyWith(playlists: [saved, ...state.playlists.where((p) => p.id != saved.id)]));
+    return saved;
+  }
+
+  void deletePlaylist(String id) => _changed(state.copyWith(playlists: state.playlists.where((p) => p.id != id).toList()));
 
   void recordListen(SongItem song, int playedMs) {
     final history = [ListenEvent(song, DateTime.now(), playedMs), ...state.history];

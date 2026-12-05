@@ -21,6 +21,7 @@ import '../onboarding/profile_id_card.dart';
 import '../onboarding/profile_provider.dart';
 import '../watch/provider_manager_page.dart';
 import '../watch/watch_widgets.dart';
+import '../library/import_page.dart';
 import 'diagnostics_page.dart';
 import 'settings_widgets.dart';
 
@@ -139,6 +140,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   child: Text('Settings', style: octoText(15, 20, weight: FontWeight.w700, color: Colors.white)),
                 ),
                 const _AppearanceGroup(),
+                SettingsGroup(
+                  title: 'Library',
+                  children: [
+                    SettingsRow(
+                      icon: Icons.download_rounded,
+                      title: 'Import music',
+                      subtitle: 'Playlists from Spotify, Apple Music, Deezer, YouTube Music or a CSV file',
+                      trailing: const Icon(Icons.chevron_right_rounded, color: Color(0x80FFFFFF)),
+                      onTap: () => pushPage(context, const ImportPage()),
+                    ),
+                  ],
+                ),
                 SettingsGroup(
                   title: 'Providers',
                   children: [

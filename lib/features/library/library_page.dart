@@ -19,6 +19,7 @@ import '../music/widgets/music_style.dart';
 import '../music/widgets/pills.dart';
 import '../music/widgets/section_header.dart';
 import '../music/widgets/song_row.dart';
+import 'import_page.dart';
 
 /// The Library tab (Requirement 14, f289.png): the title, a search over the library, chips All,
 /// Liked, History and Artists, count cards, the liked songs, history grouped by day and the
@@ -30,7 +31,10 @@ class LibraryPage extends ConsumerStatefulWidget {
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-const _chips = ['All', 'Liked', 'History', 'Artists'];
+const _chips = ['All', 'Liked', 'History', 'Artists', 'Playlists'];
+const _historyChip = 2;
+const _artistsChip = 3;
+const _playlistsChip = 4;
 
 class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _scroll = ScrollController();
@@ -61,6 +65,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   void _openLiked() => pushPage<void>(context, const CollectionPage.liked());
+
+  void _openImport() => pushPage<void>(context, const ImportPage());
 
   Future<void> _confirmClearHistory() async {
     final clear = await showDialog<bool>(
@@ -111,8 +117,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         else
           ...switch (_chip) {
             1 => _likedSlivers(library),
-            2 => _historySlivers(library),
-            3 => _artistSlivers(library),
+            _playlistsChip => _playlistSlivers(library),
+            _historyChip => _historySlivers(library),
+            _artistsChip => _artistSlivers(library),
             _ => _allSlivers(library),
           },
       ],
@@ -157,14 +164,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 label: 'History',
                 count: library.history.length,
                 covers: [for (final s in distinctPlayed.take(2)) s.thumbnail],
-                onTap: () => setState(() => _chip = 2),
+                onTap: () => setState(() => _chip = _historyChip),
               ),
               _CountCard(
                 label: 'Artists',
                 count: library.artists.length,
                 covers: [for (final a in library.artists.take(2)) a.thumbnail],
                 round: true,
-                onTap: () => setState(() => _chip = 3),
+                onTap: () => setState(() => _chip = _artistsChip),
               ),
               _CountCard(
                 label: 'Watchlist',
@@ -174,6 +181,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ],
           );
         }),
+      ),
+      SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 30),
+          child: SectionHeader(
+            title: 'Playlists',
+            inset: 24,
+            onTap: library.playlists.isEmpty ? null : () => setState(() => _chip = _playlistsChip),
+          ),
+        ),
+      ),
+      SliverList.list(
+        children: [
+          for (final p in library.playlists.take(4)) _PlaylistRow(playlist: p),
+          _ImportRow(onTap: _openImport),
+        ],
       ),
       if (library.liked.isNotEmpty) ...[
         SliverToBoxAdapter(
@@ -192,7 +215,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 30),
-            child: SectionHeader(title: 'Recently played', inset: 24, onTap: () => setState(() => _chip = 2)),
+            child: SectionHeader(title: 'Recently played', inset: 24, onTap: () => setState(() => _chip = _historyChip)),
           ),
         ),
         SliverList.builder(
@@ -205,7 +228,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 30),
-            child: SectionHeader(title: 'Your artists', inset: 24, onTap: () => setState(() => _chip = 3)),
+            child: SectionHeader(title: 'Your artists', inset: 24, onTap: () => setState(() => _chip = _artistsChip)),
           ),
         ),
         SliverToBoxAdapter(child: _ArtistStrip(artists: library.artists)),
@@ -253,6 +276,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         itemCount: liked.length,
         itemBuilder: (context, i) => SongRow(song: liked[i], swipe: true, onTap: () => playSongs(context, liked, i)),
       ),
+    ];
+  }
+
+  List<Widget> _playlistSlivers(LibraryState library) {
+    return [
+      SliverList.list(
+        children: [
+          _ImportRow(onTap: _openImport),
+          for (final p in library.playlists) _PlaylistRow(playlist: p),
+        ],
+      ),
+      if (library.playlists.isEmpty)
+        const SliverToBoxAdapter(
+          child: _Empty(text: 'Playlists you import from Spotify, Apple Music, Deezer or YouTube Music show up here.'),
+        ),
     ];
   }
 
@@ -342,11 +380,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       for (final a in library.artists)
         if (hit(a.name)) a,
     ];
-    if (songs.isEmpty && artists.isEmpty) return [_Empty(text: 'Nothing in your library matches "$query".').sliver()];
+    final playlists = [
+      for (final p in library.playlists)
+        if (hit(p.name)) p,
+    ];
+    if (songs.isEmpty && artists.isEmpty && playlists.isEmpty) return [_Empty(text: 'Nothing in your library matches "$query".').sliver()];
     return [
       if (artists.isNotEmpty) ...[
         const SliverToBoxAdapter(child: SectionHeader(title: 'Artists', inset: 24)),
         SliverToBoxAdapter(child: _ArtistStrip(artists: artists)),
+        const SliverToBoxAdapter(child: SizedBox(height: 20)),
+      ],
+      if (playlists.isNotEmpty) ...[
+        const SliverToBoxAdapter(child: SectionHeader(title: 'Playlists', inset: 24)),
+        SliverList.list(children: [for (final p in playlists) _PlaylistRow(playlist: p)]),
         const SliverToBoxAdapter(child: SizedBox(height: 20)),
       ],
       if (songs.isNotEmpty) ...[
@@ -501,6 +548,104 @@ class _CountCard extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An imported playlist in the library lists: cover, name, where it came from and its size.
+class _PlaylistRow extends StatelessWidget {
+  const _PlaylistRow({required this.playlist});
+
+  final LibraryPlaylist playlist;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = playlist.songs.length;
+    final source = switch (playlist.source) {
+      'spotify' => 'Spotify',
+      'apple_music' => 'Apple Music',
+      'deezer' => 'Deezer',
+      'youtube_music' => 'YouTube Music',
+      _ => null,
+    };
+    return _LibraryRow(
+      leading: Art.square(url: playlist.artwork, size: 52, radius: 10),
+      title: playlist.name,
+      subtitle: joinParts([source, '$count ${count == 1 ? 'song' : 'songs'}']),
+      onTap: () => pushPage<void>(context, CollectionPage.saved(playlistId: playlist.id)),
+    );
+  }
+}
+
+/// Opens the import page.
+class _ImportRow extends StatelessWidget {
+  const _ImportRow({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return _LibraryRow(
+      leading: Container(
+        width: 52,
+        height: 52,
+        decoration: BoxDecoration(color: MusicColors.tileHigh, borderRadius: BorderRadius.circular(10)),
+        alignment: Alignment.center,
+        child: const Icon(Icons.add_rounded, size: 26, color: Colors.white),
+      ),
+      title: 'Import music',
+      subtitle: 'From Spotify, Apple Music, Deezer or a file',
+      onTap: onTap,
+    );
+  }
+}
+
+class _LibraryRow extends StatelessWidget {
+  const _LibraryRow({required this.leading, required this.title, required this.subtitle, required this.onTap});
+
+  final Widget leading;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return PressBounce(
+      pressedScale: 0.98,
+      onTap: onTap,
+      semanticLabel: '$title, $subtitle',
+      child: ExcludeSemantics(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+          child: Row(
+            children: [
+              leading,
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mText(16, 21, weight: FontWeight.w600, color: Colors.white),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mText(13, 17, weight: FontWeight.w500, color: MusicColors.secondary),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: MusicColors.chevron),
+            ],
           ),
         ),
       ),

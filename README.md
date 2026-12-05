@@ -18,6 +18,7 @@ plays movies and shows through third-party provider scripts that run inside a sa
 - Background playback with lock screen controls, queue, shuffle, repeat and endless radio
 - Line and word synced lyrics
 - Library: liked songs, history, followed artists
+- Import: playlists and albums from Spotify, Apple Music, Deezer and YouTube Music by share link, or from a TuneMyMusic or Exportify CSV file. Tracks are matched to YouTube Music songs and saved as a playlist in the library
 
 **Watch**
 - Providers from the Zenda-Cross source are downloaded on first start; other sources can be added
