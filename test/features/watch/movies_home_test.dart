@@ -106,9 +106,9 @@ void main() {
     // the sections, top to bottom
     final order = [
       find.text('Continue watching'),
-      find.text('Your providers'),
       find.text('Trending'),
       find.text('Latest'),
+      find.text('Your providers'),
       find.text('Live TV and Sports'),
       find.text('Beta'),
       find.text('Anime'),
@@ -174,11 +174,14 @@ void main() {
     final hero = tester.widget<WatchHero>(find.byType(WatchHero));
     expect(hero.posts.map((p) => p.title), everyElement(startsWith('Alpha')));
     expect(find.text('Alpha trending 1'), findsWidgets);
+    // the providers sit under the first rows
+    final scrollable = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
+    await tester.scrollUntilVisible(find.text('Your providers'), 200, scrollable: scrollable);
+    await pumpFor(tester, const Duration(milliseconds: 100));
     expect(_flagged(tester, 'Broken'), isTrue);
     expect(_flagged(tester, 'Alpha'), isFalse);
 
     // the bottom of the page says which provider is not working, in plain words
-    final scrollable = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).first;
     await tester.scrollUntilVisible(find.text('Not working right now'), 300, scrollable: scrollable);
     await tester.scrollUntilVisible(find.text('Its site is having trouble (error 503).'), 200, scrollable: scrollable);
     expect(find.textContaining('Request failed'), findsNothing);

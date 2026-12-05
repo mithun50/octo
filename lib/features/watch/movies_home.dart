@@ -60,7 +60,17 @@ class ProviderPost {
 /// One horizontal row of the movies home.
 @immutable
 class MoviesShelf {
-  const MoviesShelf({required this.title, required this.posts, this.strapline, this.provider, this.catalog});
+  const MoviesShelf({
+    required this.title,
+    required this.posts,
+    this.strapline,
+    this.provider,
+    this.catalog,
+    this.ranked = false,
+  });
+
+  /// Drawn as a numbered Top 10 row.
+  final bool ranked;
 
   final String title;
   final String? strapline;
@@ -227,18 +237,24 @@ MoviesHomeModel buildMoviesHome(
     for (final h in hero) heroLabelOf[h.key] ?? (isLiveProvider(h.provider) ? 'Live on ${h.provider.displayName}' : h.provider.displayName),
   ];
 
-  MoviesShelf? mixed(String title, List<List<ProviderPost>> lists, {InstalledProvider? provider}) {
+  MoviesShelf? mixed(String title, List<List<ProviderPost>> lists, {InstalledProvider? provider, bool ranked = false}) {
     final posts = interleavePosts(lists);
     if (posts.isEmpty) return null;
     final names = {for (final l in lists) if (l.isNotEmpty) l.first.provider.displayName}.toList();
     final strap = names.length <= 2 ? names.join(' and ') : '${names.take(2).join(', ')} and ${names.length - 2} more';
-    return MoviesShelf(title: title, strapline: strap, posts: posts, provider: provider);
+    return MoviesShelf(
+      title: title,
+      strapline: strap,
+      posts: posts,
+      provider: provider,
+      ranked: ranked && posts.length >= TopTenRow.minPosts,
+    );
   }
 
   return MoviesHomeModel(
     hero: hero,
     heroLabels: heroLabels,
-    trending: mixed('Trending', trending),
+    trending: mixed('Trending', trending, ranked: true),
     latest: mixed('Latest', latest),
     live: mixed('Live TV and Sports', live, provider: firstLive),
     anime: mixed('Anime', anime, provider: firstAnime),
@@ -395,6 +411,22 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
           final p = byPost[post];
           if (p != null) openProviderPost(context, ProviderPost(p, post));
         },
+        isSaved: (post) {
+          final p = byPost[post];
+          return p != null && ref.read(libraryProvider).inWatchlist('${p.author}|${p.value}|${post.link}');
+        },
+        onToggleSaved: (post) {
+          final p = byPost[post];
+          if (p == null) return;
+          ref.read(libraryProvider.notifier).toggleWatchlist(WatchlistEntry(
+                author: p.author,
+                provider: p.value,
+                link: post.link,
+                title: post.title,
+                image: post.image,
+                at: DateTime.now(),
+              ));
+        },
       );
     }
     final height = WatchHero.heightFor(MediaQuery.sizeOf(context));
@@ -424,7 +456,7 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
             ],
           ));
     }
-    out.add((context) => Column(
+    Widget providersRow(BuildContext context) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             WatchSectionHeader(
@@ -444,7 +476,7 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
               onSelected: (i) => ProviderHomePage.open(context, providers[i]),
             ),
           ],
-        ));
+        );
     void shelf(MoviesShelf? s) {
       if (s == null) return;
       out.add((context) => ShelfView(
@@ -453,8 +485,10 @@ class _MoviesHomeState extends ConsumerState<MoviesHome> {
           ));
     }
 
+    // like a streaming app, the page leads with things to watch; the providers follow
     shelf(model.trending);
     shelf(model.latest);
+    out.add(providersRow);
     shelf(model.live);
     model.providerShelves.forEach(shelf);
     for (final p in model.loadingShelves) {
@@ -519,7 +553,10 @@ class ShelfView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         WatchSectionHeader(shelf.title, strapline: shelf.strapline, onTap: onTitle),
-        ProviderPosterRow(items: shelf.posts, onOpen: (item) => openProviderPost(context, item)),
+        if (shelf.ranked)
+          TopTenRow(items: shelf.posts, onOpen: (item) => openProviderPost(context, item))
+        else
+          ProviderPosterRow(items: shelf.posts, onOpen: (item) => openProviderPost(context, item)),
       ],
     );
   }
@@ -534,7 +571,7 @@ class ProviderPosterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = posterSize(items.isEmpty ? null : items.first.post.aspectRatio);
+    final size = posterSize(items.isEmpty ? null : items.first.post.aspectRatio, scale: posterScaleOf(context));
     return SizedBox(
       height: size.imageHeight + 8 + posterTitleHeight(context),
       child: ListView.separated(
@@ -553,6 +590,85 @@ class ProviderPosterRow extends StatelessWidget {
   }
 }
 
+/// The first ten posts with their rank drawn large behind each poster's left edge, the way
+/// streaming apps show what is most watched.
+class TopTenRow extends StatelessWidget {
+  const TopTenRow({super.key, required this.items, required this.onOpen});
+
+  final List<ProviderPost> items;
+  final ValueChanged<ProviderPost> onOpen;
+
+  /// A shorter list is drawn as a plain row.
+  static const minPosts = 5;
+  static const count = 10;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = posterSize(null, scale: posterScaleOf(context));
+    final shown = items.take(count).toList();
+    final digit = size.imageHeight * 0.52;
+    return SizedBox(
+      height: size.imageHeight + 8 + posterTitleHeight(context),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: OctoSizes.homeContentInset - 12),
+        itemCount: shown.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, i) {
+          // two digits need more room than one
+          final lead = digit * (i >= 9 ? 0.86 : 0.46);
+          return SizedBox(
+            width: lead + size.width,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  height: size.imageHeight,
+                  width: lead + size.width * 0.3,
+                  child: ExcludeSemantics(
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: Text(
+                        '${i + 1}',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.visible,
+                        textScaler: TextScaler.noScaling,
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: digit,
+                          height: 0.86,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -digit * 0.08,
+                          foreground: Paint()
+                            ..style = PaintingStyle.stroke
+                            ..strokeWidth = 2.5
+                            ..color = const Color(0x8CFFFFFF),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: lead,
+                  top: 0,
+                  child: PosterCard(
+                    post: shown[i].post,
+                    width: size.width,
+                    imageHeight: size.imageHeight,
+                    onTap: () => onOpen(shown[i]),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Continue watching cards: the poster, a progress bar and the episode. A tap plays the item
 /// again from where it stopped.
 class ContinueWatchingRow extends StatelessWidget {
@@ -565,7 +681,7 @@ class ContinueWatchingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = posterSize(null);
+    final size = posterSize(null, scale: posterScaleOf(context));
     final textHeight = posterTitleHeight(context);
     return SizedBox(
       height: size.imageHeight + 8 + 3 + textHeight + MediaQuery.textScalerOf(context).scale(16) + 4,

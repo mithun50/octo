@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 /// Size rules for small phones and large screens. The phone look (Mochy's, at 411dp wide) is
@@ -77,6 +78,52 @@ class SliverContentWidth extends StatelessWidget {
         if (side == 0) return sliver;
         return SliverPadding(padding: EdgeInsets.symmetric(horizontal: side), sliver: sliver);
       },
+    );
+  }
+}
+
+/// Draws the app larger in big desktop windows. Octo's sizes are a phone's, made for a screen
+/// held close; on a monitor an arm's length away the same sizes read as a stretched phone. The
+/// app is laid out on a smaller canvas and scaled up, so every page grows evenly and stays
+/// sharp. Phones, tablets and small windows are left alone.
+class DesktopZoom extends StatelessWidget {
+  const DesktopZoom({super.key, required this.child});
+
+  final Widget child;
+
+  /// The zoom for a window of [size] on [platform]: 1 off the desktop and under 1000dp wide,
+  /// then 1.15, and 1.3 from 1500dp, never so much that the canvas gets shorter than 620dp.
+  static double zoomFor(Size size, TargetPlatform platform) {
+    final desktop = platform == TargetPlatform.macOS ||
+        platform == TargetPlatform.windows ||
+        platform == TargetPlatform.linux;
+    if (!desktop || size.width < 1000) return 1;
+    final wanted = size.width >= 1500 ? 1.3 : 1.15;
+    return math.max(1.0, math.min(wanted, size.height / 620));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final zoom = kIsWeb ? 1.0 : zoomFor(media.size, defaultTargetPlatform);
+    if (zoom == 1) return child;
+    final canvas = media.size / zoom;
+    return FittedBox(
+      fit: BoxFit.fill,
+      child: SizedBox(
+        width: canvas.width,
+        height: canvas.height,
+        child: MediaQuery(
+          data: media.copyWith(
+            size: canvas,
+            devicePixelRatio: media.devicePixelRatio * zoom,
+            padding: media.padding / zoom,
+            viewPadding: media.viewPadding / zoom,
+            viewInsets: media.viewInsets / zoom,
+          ),
+          child: child,
+        ),
+      ),
     );
   }
 }

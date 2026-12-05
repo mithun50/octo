@@ -119,18 +119,20 @@ class PosterCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(
-              width: width,
-              height: imageHeight,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(radius),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    WatchImage(url: post.image, cacheWidth: width),
-                    if (tag != null && tag.isNotEmpty) Positioned(left: 6, bottom: 6, child: PosterBadge(tag)),
-                    if (corner != null && corner.isNotEmpty) Positioned(right: 6, top: 6, child: PosterBadge(corner)),
-                  ],
+            HoverLift(
+              child: SizedBox(
+                width: width,
+                height: imageHeight,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(radius),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      WatchImage(url: post.image, cacheWidth: width),
+                      if (tag != null && tag.isNotEmpty) Positioned(left: 6, bottom: 6, child: PosterBadge(tag)),
+                      if (corner != null && corner.isNotEmpty) Positioned(right: 6, top: 6, child: PosterBadge(corner)),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -150,10 +152,44 @@ class PosterCard extends StatelessWidget {
 
 /// Card width and image height for a row whose posts have [ratio] (width / height): portrait
 /// posters are [posterCardWidth] wide, landscape ones 200.
-({double width, double imageHeight}) posterSize(double? ratio) {
+/// [scale] grows the card on big screens (see [posterScaleOf]).
+({double width, double imageHeight}) posterSize(double? ratio, {double scale = 1}) {
   final r = (ratio ?? defaultPosterRatio).clamp(0.4, 2.4);
-  final width = r > 1 ? 200.0 : posterCardWidth;
+  final width = (r > 1 ? 200.0 : posterCardWidth) * scale;
   return (width: width, imageHeight: width / r);
+}
+
+/// How much bigger posters are drawn than on a phone: 1 below 600dp, 1.2 on tablets and
+/// desktop windows (where the desktop zoom enlarges them again).
+double posterScaleOf(BuildContext context) => MediaQuery.sizeOf(context).width < 600 ? 1 : 1.2;
+
+/// Lifts [child] a little while the mouse is over it. Does nothing on touch screens.
+class HoverLift extends StatefulWidget {
+  const HoverLift({super.key, required this.child, this.scale = 1.05});
+
+  final Widget child;
+  final double scale;
+
+  @override
+  State<HoverLift> createState() => _HoverLiftState();
+}
+
+class _HoverLiftState extends State<HoverLift> {
+  bool _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _over = true),
+      onExit: (_) => setState(() => _over = false),
+      child: AnimatedScale(
+        scale: _over ? widget.scale : 1,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+        child: widget.child,
+      ),
+    );
+  }
 }
 
 /// A horizontal row of poster cards, built lazily.
@@ -165,7 +201,7 @@ class PosterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = posterSize(posts.isEmpty ? null : posts.first.aspectRatio);
+    final size = posterSize(posts.isEmpty ? null : posts.first.aspectRatio, scale: posterScaleOf(context));
     return SizedBox(
       height: size.imageHeight + 8 + posterTitleHeight(context),
       child: ListView.separated(
@@ -210,7 +246,7 @@ class PosterBonesRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = posterSize(null);
+    final size = posterSize(null, scale: posterScaleOf(context));
     return SizedBox(
       height: size.imageHeight + 8 + posterTitleHeight(context),
       child: ListView.separated(
@@ -299,7 +335,11 @@ class WatchPillButton extends StatelessWidget {
     this.filled = false,
     this.busy = false,
     this.dark = false,
+    this.glass = false,
   });
+
+  /// A see-through grey pill with white content, for buttons over artwork.
+  final bool glass;
 
   final String label;
   final VoidCallback? onTap;
@@ -315,7 +355,10 @@ class WatchPillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final Color fill;
     final Color content;
-    if (dark) {
+    if (glass) {
+      fill = const Color(0x8C505054);
+      content = Colors.white;
+    } else if (dark) {
       fill = OctoColors.fieldButton;
       content = Colors.white;
     } else if (filled) {

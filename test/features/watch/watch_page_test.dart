@@ -71,7 +71,7 @@ void main() {
     await pumpFor(tester, const Duration(milliseconds: 500));
 
     // the hero is built from the first row
-    expect(find.text('Watch'), findsWidgets);
+    expect(find.text('Play'), findsWidgets);
     expect(find.text('Movie A'), findsWidgets);
     // the header names the provider; the chips switch to another one
     final chips = find.byType(OctoChips);

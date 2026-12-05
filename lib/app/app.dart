@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../core/brand/octo_intro.dart';
 import '../core/design/chrome_glass.dart';
 import '../core/design/motion.dart';
+import '../core/design/responsive.dart';
 import '../core/design/theme.dart';
 import '../core/settings/app_settings.dart';
 import '../features/onboarding/onboarding_flow.dart';
@@ -111,7 +112,7 @@ class _OctoAppState extends ConsumerState<OctoApp> with SingleTickerProviderStat
         // carousels and chip rows also drag with a mouse or trackpad on desktop
         scrollBehavior: const MaterialScrollBehavior().copyWith(dragDevices: PointerDeviceKind.values.toSet()),
         routerConfig: _router,
-        builder: (context, child) {
+        builder: (context, child) => DesktopZoom(child: Builder(builder: (context) {
           // the system "remove animations" setting turns Octo's motion off too
           OctoMotion.enabled.value = AppSettings.userAnimations && !MediaQuery.disableAnimationsOf(context);
           final app = child ?? const SizedBox.shrink();
@@ -161,7 +162,7 @@ class _OctoAppState extends ConsumerState<OctoApp> with SingleTickerProviderStat
           }
           if (!widget.showIntro || !widget.onboarded) return app;
           return OctoIntro(child: app);
-        },
+        })),
       ),
     );
   }
