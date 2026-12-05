@@ -214,14 +214,19 @@ class OctoAudioHandler extends BaseAudioHandler
   /// Called once by `initAudioHandler`: music focus, ducking to 20% and
   /// pausing when headphones are unplugged (Requirement 12.2).
   Future<void> configureAudioSession() async {
-    final session = await AudioSession.instance;
-    await session.configure(
-      const AudioSessionConfiguration.music().copyWith(
-        androidWillPauseWhenDucked: false,
-      ),
-    );
-    _subs.add(session.interruptionEventStream.listen(_onInterruption));
-    _subs.add(session.becomingNoisyEventStream.listen((_) => pause()));
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(
+        const AudioSessionConfiguration.music().copyWith(
+          androidWillPauseWhenDucked: false,
+        ),
+      );
+      _subs.add(session.interruptionEventStream.listen(_onInterruption));
+      _subs.add(session.becomingNoisyEventStream.listen((_) => pause()));
+    } on Object catch (e) {
+      // Windows and Linux have no audio session; playback works without one
+      _log('Audio session: $e');
+    }
   }
 
   // ---------------------------------------------------------------------

@@ -1,0 +1,71 @@
+name: Desktop
+
+# Builds the Windows and Linux apps. On the desktop branch every push builds; anywhere else,
+# run it by hand. The Mac app is built by macos.yml.
+on:
+  push:
+    branches: [desktop]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = ((Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+)$').Matches[0].Groups[1].Value -split '\+')[0]
+          $out = "build/windows/x64/runner/Release"
+          if (-not (Test-Path "$out/octo.exe")) { throw "octo.exe was not built" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "$out/*" -DestinationPath "dist/octo-$version-windows-x64.zip"
+          (Get-FileHash "dist/octo-$version-windows-x64.zip" -Algorithm SHA256).Hash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octo-windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build tools and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev libmpv-dev mpv
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="$(grep '^version:' pubspec.yaml | sed 's/version: //; s/+.*//')"
+          bundle="build/linux/x64/release/bundle"
+          test -x "$bundle/octo"
+          mkdir -p dist
+          tar -C "$bundle" -czf "dist/octo-$version-linux-x64.tar.gz" .
+          sha256sum dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octo-linux
+          path: dist/*
+          if-no-files-found: error

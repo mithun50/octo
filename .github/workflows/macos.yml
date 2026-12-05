@@ -1,9 +1,9 @@
 name: macOS
 
-# Builds the Mac app. On the macos branch every push builds; anywhere else, run it by hand.
+# Builds the Mac app. On the macos and desktop branches every push builds; anywhere else, run it by hand.
 on:
   push:
-    branches: [macos]
+    branches: [macos, desktop]
   workflow_dispatch:
 
 concurrency:

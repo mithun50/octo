@@ -1,3 +1,7 @@
+import 'dart:io' show Platform;
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +26,16 @@ typedef PickTextFile = Future<({String? name, String text})?> Function();
 const _files = MethodChannel('octo/files');
 
 Future<({String? name, String text})?> pickTextFile() async {
+  if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
+    final file = await openFile(
+      acceptedTypeGroups: const [XTypeGroup(label: 'CSV', extensions: ['csv', 'txt'])],
+    );
+    if (file == null) return null;
+    if (await file.length() > 8 * 1024 * 1024) {
+      throw PlatformException(code: 'read', message: 'That file is too large');
+    }
+    return (name: file.name, text: await file.readAsString());
+  }
   final picked = await _files.invokeMapMethod<String, Object?>('pickText');
   final text = picked?['text'];
   if (picked == null || text is! String) return null;

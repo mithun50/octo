@@ -113,6 +113,17 @@ xattr -cr /Applications/Octo.app
 
 To build it yourself on a Mac with Flutter and Xcode: `flutter build macos --release`.
 
+## Windows and Linux (experimental)
+
+The `desktop` branch adds Windows and Linux apps on top of the Mac one. Every push to it runs
+the `Desktop` workflow, which uploads `octo-windows` (a zip; unpack it and run `octo.exe`) and
+`octo-linux` (a tar.gz; unpack it and run `./octo`). Linux needs libmpv installed, for example
+`sudo apt install libmpv2` (or `libmpv1` on older releases).
+
+Music plays through media_kit (libmpv) on these two platforms. Movies and shows do not work
+there yet: the provider sandbox runs in a web view, and webview_flutter has no Windows or
+Linux implementation. Lock screen and media key controls are also Android and macOS only.
+
 ## Test
 
 ```bash

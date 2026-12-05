@@ -129,6 +129,10 @@ class WebViewSandboxPage implements SandboxPage {
     required void Function(String frame) onFrame,
     required void Function(String line) onConsole,
   }) async {
+    if (WebViewPlatform.instance == null) {
+      // webview_flutter has no Windows or Linux implementation
+      throw UnsupportedError('Movies and shows need a web view, which this platform does not have yet');
+    }
     final controller = WebViewController(
       onPermissionRequest: (request) => request.deny(),
     );
