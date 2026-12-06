@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'package:video_player_media_kit/video_player_media_kit.dart';
 
 import 'app/app.dart';
 import 'core/perf/frame_stats.dart';
@@ -23,6 +24,8 @@ Future<void> main() async {
   // just_audio has no player of its own on Windows and Linux; media_kit (libmpv) plays there
   if (Platform.isWindows || Platform.isLinux) {
     JustAudioMediaKit.ensureInitialized(windows: true, linux: true);
+    // video_player has no backend there either
+    VideoPlayerMediaKit.ensureInitialized(windows: true, linux: true);
   }
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   // the sandbox runtime's Apache-2.0 and npm notices, for Settings > About > Licenses

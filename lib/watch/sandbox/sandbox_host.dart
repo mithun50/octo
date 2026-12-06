@@ -51,6 +51,7 @@ import '../host/host_rpc.dart';
 import '../json_util.dart';
 import '../watch_errors.dart';
 import 'provider_runtime.dart';
+import 'windows_sandbox_page.dart';
 
 export 'provider_runtime.dart';
 
@@ -130,7 +131,10 @@ class WebViewSandboxPage implements SandboxPage {
     required void Function(String line) onConsole,
   }) async {
     if (WebViewPlatform.instance == null) {
-      // webview_flutter has no Windows or Linux implementation
+      // webview_flutter has no Windows or Linux implementation; Windows has WebView2
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        return WindowsSandboxPage.create(html: html, baseUrl: baseUrl, onFrame: onFrame, onConsole: onConsole);
+      }
       throw UnsupportedError('Movies and shows need a web view, which this platform does not have yet');
     }
     final controller = WebViewController(
