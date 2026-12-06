@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/shell/octo_shell.dart';
 import '../../core/design/press.dart';
+import '../../core/design/responsive.dart';
 import '../../core/design/theme.dart';
 import '../../core/design/widgets.dart';
 import '../../core/settings/app_settings.dart';
@@ -336,6 +337,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return OctoTabPage(
       title: 'Search',
       controller: _scroll,
+      // one column like the library, not rows stretched across a desktop window
+      maxContentWidth: OctoLayout.contentMaxWidth,
       slivers: [
         SliverToBoxAdapter(child: _controls()),
         ..._musicSlivers(context),

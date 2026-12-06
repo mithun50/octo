@@ -2,6 +2,9 @@
 cmake_minimum_required(VERSION 3.14)
 project(octo LANGUAGES CXX)
 
+# webview_windows still uses <experimental/coroutine>, which newer MSVC refuses without this
+add_definitions(-D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
 set(BINARY_NAME "octo")
