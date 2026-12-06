@@ -48,7 +48,8 @@ class _OctoIntroState extends State<OctoIntro> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
-    if (!OctoMotion.enabled.value) {
+    // done already: this state was remounted mid-session, the intro must not play again
+    if (!OctoMotion.enabled.value || OctoIntro.done.value) {
       _finish();
       return;
     }
@@ -80,7 +81,8 @@ class _OctoIntroState extends State<OctoIntro> with SingleTickerProviderStateMix
   Rect? _targetRect() {
     final box = OctoIntro.targetKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize || !box.attached) return null;
-    return box.localToGlobal(Offset.zero) & box.size;
+    // in the intro's own coordinates: on desktop the app is zoomed, so window coordinates differ
+    return box.localToGlobal(Offset.zero, ancestor: context.findRenderObject()) & box.size;
   }
 
   void _finish() {

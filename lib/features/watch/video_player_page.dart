@@ -170,6 +170,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   String? _qualityId;
   int _seenSwitches = 0;
   bool _refreshing = false;
+  int _seenRefreshes = 0;
   _Note? _note;
   Timer? _noteTimer;
   bool _controlsVisible = true;
@@ -284,6 +285,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         _streams = Loaded(streams);
         _session = session;
         _seenSwitches = 0;
+        _seenRefreshes = 0;
         _subtitles = subtitles;
         _subtitle = rememberedSubtitleIndex(subtitles, prefs.getString(WatchPrefs.subtitleLanguage));
       });
@@ -302,13 +304,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
             cancel: cancel,
             excludedQualities: WatchPrefs.readExcludedQualities(prefs),
           );
-          if (mounted && identical(cancel, _cancel) && fresh.isNotEmpty) {
-            setState(() {
-              _streams = Loaded(fresh);
-              _subtitles = subtitlesOf(fresh);
-              _subtitle = rememberedSubtitleIndex(_subtitles, prefs.getString(WatchPrefs.subtitleLanguage));
-            });
-          }
+          // the page takes the new list in _onSession, once the session has accepted it
           return fresh;
         },
       );
@@ -335,11 +331,21 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       _qualities = const [];
       _qualityId = null;
       if (controller != null) {
-        if (_speed != 1) controller.setPlaybackSpeed(_speed).catchError((Object _) {});
+        final speed = _boosting ? 2.0 : _speed;
+        if (speed != 1) controller.setPlaybackSpeed(speed).catchError((Object _) {});
         if (_volume != 1) controller.setVolume(_volume).catchError((Object _) {});
         if (_subtitle != null) unawaited(_applySubtitle(controller));
         unawaited(_loadTracks(controller));
       }
+    }
+    if (state.refreshes > _seenRefreshes) {
+      // the session now plays new links: show the same list it plays from
+      _seenRefreshes = state.refreshes;
+      final fresh = session.streams;
+      _streams = Loaded(fresh);
+      _subtitles = subtitlesOf(fresh);
+      _subtitle = rememberedSubtitleIndex(_subtitles, _prefs?.getString(WatchPrefs.subtitleLanguage));
+      _panel = _Panel.none;
     }
     if (state.refreshing != _refreshing) {
       _refreshing = state.refreshing;
@@ -466,13 +472,22 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   /// A long press plays at double speed until the finger lifts.
   void _boost(bool on) {
-    if (_locked || widget.isLive || _boosting == on) return;
     final c = _controller;
-    if (c == null || !c.value.isInitialized || (on && !c.value.isPlaying)) return;
-    _boosting = on;
-    c.setPlaybackSpeed(on ? 2 : _speed).catchError((Object _) {});
+    final ready = c != null && c.value.isInitialized;
+    if (!on) {
+      // always ends, also when the stream failed during the hold and there is no controller
+      if (!_boosting) return;
+      _boosting = false;
+      if (ready) c.setPlaybackSpeed(_speed).catchError((Object _) {});
+      _hudTimer?.cancel();
+      setState(() => _hud = null);
+      return;
+    }
+    if (_locked || widget.isLive || _boosting || !ready || !c.value.isPlaying) return;
+    _boosting = true;
+    c.setPlaybackSpeed(2).catchError((Object _) {});
     _hudTimer?.cancel();
-    setState(() => _hud = on ? '2x' : null);
+    setState(() => _hud = '2x');
   }
 
   /// A vertical drag on the right half changes the volume: a full screen height is the range.
@@ -568,7 +583,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     _hideNote();
     setState(() => _panel = _Panel.none);
     _prefs?.setString(WatchPrefs.server(widget.provider), list[index].server);
-    session.switchTo(index);
+    session.switchTo(index).catchError((Object _) {});
     _scheduleHide();
   }
 

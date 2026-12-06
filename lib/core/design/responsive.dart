@@ -105,8 +105,13 @@ class DesktopZoom extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final zoom = kIsWeb ? 1.0 : zoomFor(media.size, defaultTargetPlatform);
-    if (zoom == 1) return child;
+    final platform = defaultTargetPlatform;
+    final desktop = !kIsWeb &&
+        (platform == TargetPlatform.macOS || platform == TargetPlatform.windows || platform == TargetPlatform.linux);
+    // off desktop the zoom is always 1; on desktop the tree keeps one shape at every zoom, or
+    // resizing the window across a step would rebuild the whole app from scratch
+    if (!desktop) return child;
+    final zoom = zoomFor(media.size, platform);
     final canvas = media.size / zoom;
     return FittedBox(
       fit: BoxFit.fill,

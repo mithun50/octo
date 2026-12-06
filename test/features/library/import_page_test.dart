@@ -96,4 +96,11 @@ void main() {
     expect(container.read(libraryProvider).playlists, isEmpty);
     expect(find.byType(CollectionPage), findsNothing);
   });
+
+  test('a picked file is decoded as UTF-8, UTF-16 or Windows-1252', () {
+    expect(decodeImportText([0x61, 0xC3, 0xA9]), 'aé');
+    expect(decodeImportText([0xFF, 0xFE, 0x61, 0x00, 0xE9, 0x00]), 'aé');
+    expect(decodeImportText([0xFE, 0xFF, 0x00, 0x61, 0x00, 0xE9]), 'aé');
+    expect(decodeImportText([0x61, 0xE9]), 'aé');
+  });
 }

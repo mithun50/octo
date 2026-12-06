@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:file_selector/file_selector.dart';
@@ -25,6 +26,24 @@ typedef PickTextFile = Future<({String? name, String text})?> Function();
 
 const _files = MethodChannel('octo/files');
 
+/// The text of a picked file. Spreadsheet apps on Windows save CSV as UTF-16 or Windows-1252 as
+/// often as UTF-8, so the encoding is worked out from the bytes.
+String decodeImportText(List<int> bytes) {
+  if (bytes.length >= 2 && ((bytes[0] == 0xFF && bytes[1] == 0xFE) || (bytes[0] == 0xFE && bytes[1] == 0xFF))) {
+    final little = bytes[0] == 0xFF;
+    final units = <int>[
+      for (var i = 2; i + 1 < bytes.length; i += 2)
+        little ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1],
+    ];
+    return String.fromCharCodes(units);
+  }
+  try {
+    return utf8.decode(bytes);
+  } on FormatException {
+    return latin1.decode(bytes);
+  }
+}
+
 Future<({String? name, String text})?> pickTextFile() async {
   if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
     final file = await openFile(
@@ -34,7 +53,7 @@ Future<({String? name, String text})?> pickTextFile() async {
     if (await file.length() > 8 * 1024 * 1024) {
       throw PlatformException(code: 'read', message: 'That file is too large');
     }
-    return (name: file.name, text: await file.readAsString());
+    return (name: file.name, text: decodeImportText(await file.readAsBytes()));
   }
   final picked = await _files.invokeMapMethod<String, Object?>('pickText');
   final text = picked?['text'];
@@ -90,6 +109,8 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       if (mounted) setState(() => _fileError = e.message ?? "Couldn't read that file.");
     } on MissingPluginException {
       if (mounted) setState(() => _fileError = "Files can't be opened on this device.");
+    } on Object {
+      if (mounted) setState(() => _fileError = "Couldn't read that file.");
     }
   }
 

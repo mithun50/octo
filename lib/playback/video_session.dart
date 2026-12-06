@@ -206,7 +206,8 @@ class VideoSession {
   /// Switches to stream [index] at the current position (the server pill).
   Future<void> switchTo(int index) async {
     final failover = _failover;
-    if (_disposed || failover == null) return;
+    // while new links are being fetched the list is about to be replaced
+    if (_disposed || failover == null || _state.value.refreshing) return;
     if (index < 0 || index >= _streams.length) {
       throw RangeError.index(index, _streams, 'index');
     }

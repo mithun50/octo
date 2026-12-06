@@ -133,6 +133,8 @@ void main() {
     expect(c.read(importProvider).processed, 2);
 
     import.cancel();
+    // a second tap while the last searches finish must not throw the results away
+    import.cancel();
     for (final g in gates) {
       if (!g.isCompleted) g.complete();
     }
@@ -176,6 +178,15 @@ void main() {
     expect(back.playlists.single.url, 'u');
     expect([for (final s in back.playlists.single.songs) s.id], ['a', 'b']);
     expect(back.playlists.single.artwork, isNull);
+
+    // a partial import of the same link keeps the songs the old playlist had
+    const d = SongItem(id: 'd', title: 'D');
+    final partial = store.savePlaylist(
+      LibraryPlaylist(id: 'p2', name: 'One', songs: const [d, a], at: DateTime(2026), url: 'u'),
+      keepOld: true,
+    );
+    expect(partial.id, saved.id);
+    expect([for (final s in c.read(libraryProvider).playlists.single.songs) s.id], ['d', 'a', 'b']);
 
     store.deletePlaylist(saved.id);
     expect(c.read(libraryProvider).playlists, isEmpty);

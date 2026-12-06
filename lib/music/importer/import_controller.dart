@@ -91,6 +91,9 @@ class ImportController extends Notifier<ImportState> {
   int _run = 0;
   int? _cancelledRun;
 
+  /// The run [start] is matching for, until it is cancelled or replaced.
+  int? _activeRun;
+
   @override
   ImportState build() => const ImportState();
 
@@ -141,7 +144,9 @@ class ImportController extends Notifier<ImportState> {
 
   /// Stops matching. The songs matched so far are saved.
   void cancel() {
-    if (state.stage == ImportStage.running) _cancelledRun = _run++;
+    // a second tap while the last searches wind down must not move the run on again, or the
+    // results would be thrown away and the page left on "running"
+    if (state.stage == ImportStage.running && _activeRun == _run) _cancelledRun = _run++;
   }
 
   /// Matches every track and saves the playlists.
@@ -149,6 +154,7 @@ class ImportController extends Notifier<ImportState> {
     final parsed = state.parsed;
     if (parsed == null || state.stage != ImportStage.ready) return;
     final run = ++_run;
+    _activeRun = run;
     final matcher = TrackMatcher(ref.read(importSearchProvider));
 
     // every track with the list it belongs to: null for the liked songs
@@ -162,6 +168,7 @@ class ImportController extends Notifier<ImportState> {
     var next = 0;
     var processed = 0;
     var matched = 0;
+    var failed = false;
     state = ImportState(stage: ImportStage.running, parsed: parsed, total: jobs.length);
 
     Future<void> worker() async {
@@ -172,6 +179,7 @@ class ImportController extends Notifier<ImportState> {
           song = await matcher.match(jobs[i].$1);
         } on Exception {
           song = null;
+          failed = true;
         }
         if (run != _run) return;
         found[i] = song;
@@ -225,7 +233,7 @@ class ImportController extends Notifier<ImportState> {
         cover: p.cover,
         source: parsed.source == ImportSource.file ? null : parsed.source.key,
         url: p.url,
-      ));
+      ), keepOld: cancelled || failed);
       ids.insert(0, saved.id);
     }
     final likedAdded = library.likeAll(liked);

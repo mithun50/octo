@@ -372,7 +372,9 @@ class LibraryStore extends Notifier<LibraryState> {
   }
 
   /// Saves [playlist] on top. One read from the same link before is replaced, keeping its id.
-  LibraryPlaylist savePlaylist(LibraryPlaylist playlist) {
+  /// With [keepOld] (an import that was stopped or had failed searches) the songs the old one
+  /// had and the new one lacks are kept after the new ones, so a partial run never shrinks it.
+  LibraryPlaylist savePlaylist(LibraryPlaylist playlist, {bool keepOld = false}) {
     final url = playlist.url;
     LibraryPlaylist? old;
     if (url != null) {
@@ -385,7 +387,7 @@ class LibraryStore extends Notifier<LibraryState> {
         : LibraryPlaylist(
             id: old.id,
             name: playlist.name,
-            songs: playlist.songs,
+            songs: keepOld ? _merged(playlist.songs, old.songs) : playlist.songs,
             at: playlist.at,
             cover: playlist.cover,
             source: playlist.source,
@@ -393,6 +395,11 @@ class LibraryStore extends Notifier<LibraryState> {
           );
     _changed(state.copyWith(playlists: [saved, ...state.playlists.where((p) => p.id != saved.id)]));
     return saved;
+  }
+
+  static List<SongItem> _merged(List<SongItem> fresh, List<SongItem> old) {
+    final seen = {for (final s in fresh) s.id};
+    return [...fresh, for (final s in old) if (seen.add(s.id)) s];
   }
 
   void deletePlaylist(String id) => _changed(state.copyWith(playlists: state.playlists.where((p) => p.id != id).toList()));
