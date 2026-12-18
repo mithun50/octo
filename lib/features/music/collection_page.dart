@@ -19,7 +19,7 @@ import 'widgets/music_style.dart';
 import 'widgets/pills.dart';
 import 'widgets/song_row.dart';
 
-enum CollectionKind { album, playlist, liked }
+enum CollectionKind { album, playlist, liked, local }
 
 /// An album, a playlist, or the Liked songs (Requirement 11.1, 11.2, 11.4, 11.5): a large cover
 /// over a gradient from black to the cover's accent, title, creator, counts, Play / Shuffle /
@@ -42,6 +42,13 @@ class CollectionPage extends ConsumerStatefulWidget {
   const CollectionPage.liked({super.key})
       : kind = CollectionKind.liked,
         id = 'liked',
+        albumPreview = null,
+        playlistPreview = null;
+
+  /// A playlist kept on this phone ([LibraryState.playlists]).
+  const CollectionPage.local({super.key, required String playlistId})
+      : kind = CollectionKind.local,
+        id = playlistId,
         albumPreview = null,
         playlistPreview = null;
 
@@ -82,6 +89,7 @@ class _CollectionPageState extends ConsumerState<CollectionPage> with PageAccent
 
   bool get _isAlbum => widget.kind == CollectionKind.album;
   bool get _isLiked => widget.kind == CollectionKind.liked;
+  bool get _isLocal => widget.kind == CollectionKind.local;
 
   @override
   void initState() {
@@ -95,6 +103,19 @@ class _CollectionPageState extends ConsumerState<CollectionPage> with PageAccent
       _loading = false;
       _accent = CollectionPage.likedAccent;
       setPageAccent(CollectionPage.likedAccent);
+    } else if (_isLocal) {
+      _loading = false;
+      final local = ref.read(libraryProvider).playlists.where((p) => p.id == widget.id).firstOrNull;
+      if (local != null) {
+        _title = local.name;
+        _creator = local.author;
+        _cover = local.thumbnail;
+        _songs = local.songs;
+        // the accent needs the page in the tree
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadColors(_cover);
+        });
+      }
     } else {
       _load();
     }
@@ -211,6 +232,29 @@ class _CollectionPageState extends ConsumerState<CollectionPage> with PageAccent
     setPageAccent(colors.accent);
   }
 
+  Future<void> _confirmDelete() async {
+    final delete = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) => AlertDialog(
+        backgroundColor: MusicColors.menu,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text('Delete this playlist?', style: mText(19, 24, weight: FontWeight.w700, color: Colors.white)),
+        content: Text(
+          '"$_title" is removed from this phone. Liked songs stay.',
+          style: mText(14, 20, weight: FontWeight.w500, color: MusicColors.secondary),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (delete != true || !mounted) return;
+    ref.read(libraryProvider.notifier).removePlaylist(widget.id);
+    Navigator.of(context).pop();
+  }
+
   String _stats(List<SongItem> songs) {
     final total = songs.fold<int>(0, (sum, s) => sum + (s.durationSec ?? 0));
     final count = songs.isEmpty && _countText != null ? _countText : '${songs.length} ${songs.length == 1 ? 'song' : 'songs'}';
@@ -219,6 +263,7 @@ class _CollectionPageState extends ConsumerState<CollectionPage> with PageAccent
       CollectionKind.album => joinParts(['Album', _year, if (songs.isNotEmpty || _countText != null) count, minutes]),
       CollectionKind.playlist => joinParts(['Playlist', if (_loading) _countText else count, if (!_loading && _continuation == null) minutes]),
       CollectionKind.liked => joinParts([count, minutes]),
+      CollectionKind.local => joinParts(['Playlist', count, minutes]),
     };
   }
 
@@ -229,7 +274,7 @@ class _CollectionPageState extends ConsumerState<CollectionPage> with PageAccent
     final bg = accent == null ? Colors.black : pageTint(accent, darken: 0.55);
     final what = switch (widget.kind) {
       CollectionKind.album => 'this album',
-      CollectionKind.playlist => 'this playlist',
+      CollectionKind.playlist || CollectionKind.local => 'this playlist',
       CollectionKind.liked => 'your liked songs',
     };
 
@@ -258,6 +303,7 @@ class _CollectionPageState extends ConsumerState<CollectionPage> with PageAccent
                   accent: accent,
                   onPlay: songs.isEmpty ? null : () => playSongs(context, songs, 0),
                   onShuffle: songs.isEmpty ? null : () => shufflePlay(context, songs),
+                  onDelete: _isLocal ? _confirmDelete : null,
                   onRadio: _isLiked || songs.isEmpty ? null : () => playRadio(context, songs.first),
                 ),
               ),
@@ -341,6 +387,7 @@ class _Header extends StatelessWidget {
     required this.onPlay,
     required this.onShuffle,
     required this.onRadio,
+    this.onDelete,
   });
 
   final String? cover;
@@ -353,6 +400,7 @@ class _Header extends StatelessWidget {
   final VoidCallback? onPlay;
   final VoidCallback? onShuffle;
   final VoidCallback? onRadio;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -404,6 +452,13 @@ class _Header extends StatelessWidget {
           CircleAction(icon: Icons.shuffle_rounded, semanticLabel: 'Shuffle', onTap: onShuffle, size: actions),
           if (onRadio != null)
             CircleAction(icon: Icons.sensors_rounded, semanticLabel: 'Radio', onTap: onRadio, size: actions),
+          if (onDelete != null)
+            CircleAction(
+              icon: Icons.delete_outline_rounded,
+              semanticLabel: 'Delete playlist',
+              onTap: onDelete,
+              size: actions,
+            ),
         ],
       ),
     ];

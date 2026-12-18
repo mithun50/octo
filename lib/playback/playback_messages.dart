@@ -14,7 +14,8 @@ import '../music/resolver/stream_resolver.dart';
 
 /// Shown once when a song could not load for lack of a connection.
 const String offlineWaitMessage =
-    "No internet connection. Playback continues when you're back online.";
+    "Can't reach YouTube: your connection is off or too weak. Playback "
+    'continues by itself when it is back.';
 
 /// Shown when the connection stayed away too long and the player stopped
 /// waiting.

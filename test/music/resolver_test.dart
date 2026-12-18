@@ -40,6 +40,23 @@ void main() {
     });
   });
 
+  group('loudnessDbOf', () {
+    // the two shapes YouTube sent for the same song (4NRXx6U8ABQ) on 2026-12-18
+    test('Android VR: the difference itself', () {
+      expect(loudnessDbOf({'loudnessDb': 3.41, 'perceptualLoudnessDb': -10.59}), 3.41);
+    });
+    test('visionOS: an absolute level, 3.4 dB above the reference', () {
+      expect(
+        loudnessDbOf({'perceptualLoudnessDb': -10.59, 'trackAbsoluteLoudnessLkfs': -10.59, 'loudnessTargetLkfs': -14}),
+        closeTo(3.41, 0.001),
+      );
+    });
+    test('nothing', () {
+      expect(loudnessDbOf(null), isNull);
+      expect(loudnessDbOf(const {}), isNull);
+    });
+  });
+
   test('resolves a full-length stream from YouTube', () async {
     final it = InnerTube();
     final repo = MusicRepository(it);

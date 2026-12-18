@@ -82,19 +82,17 @@ class _Latest<T> {
 class OctoAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   /// [network] defaults to [NetworkMonitor.shared], the pages' monitor.
-  /// [createPlayer] is for tests: it gets the audio pipeline the real
-  /// player would use. [timings] shortens the failure waits in tests.
+  /// [createPlayer] is for tests. [timings] shortens the failure waits in tests.
   OctoAudioHandler({
     required this._resolver,
     required this._repo,
     NetworkMonitor? network,
-    @visibleForTesting AudioPlayer Function(AudioPipeline pipeline)? createPlayer,
+    @visibleForTesting AudioPlayer Function()? createPlayer,
     @visibleForTesting this._timings = const FailureTimings(),
   }) : _network = network ?? NetworkMonitor.shared,
        _recoveries = RecoveryBudget(resetAfter: _timings.budgetReset) {
-    final pipeline = AudioPipeline(androidAudioEffects: [_loudness]);
     _player =
-        createPlayer?.call(pipeline) ??
+        createPlayer?.call() ??
         AudioPlayer(
           // Android sends the client's stream headers natively.
           useProxyForRequestHeaders: false,
@@ -102,7 +100,6 @@ class OctoAudioHandler extends BaseAudioHandler
           handleInterruptions: false,
           // Skipping after errors is decided here, against the queue.
           maxSkipsOnError: 0,
-          audioPipeline: pipeline,
         );
     _listenToPlayer();
   }
@@ -111,7 +108,6 @@ class OctoAudioHandler extends BaseAudioHandler
   final MusicRepository _repo;
   final NetworkMonitor _network;
   final FailureTimings _timings;
-  final AndroidLoudnessEnhancer _loudness = AndroidLoudnessEnhancer();
   late final AudioPlayer _player;
 
   final QueueController<SongItem> _queue = QueueController<SongItem>(
@@ -159,6 +155,8 @@ class OctoAudioHandler extends BaseAudioHandler
   bool _extending = false;
   DateTime? _extendRetryAt;
 
+  /// The current song's volume factor from loudness normalization.
+  double _normalizationVolume = 1.0;
   bool _ducked = false;
   bool _muted = false;
   bool _resumeAfterInterruption = false;
@@ -188,10 +186,7 @@ class OctoAudioHandler extends BaseAudioHandler
   bool get normalization => _normalization;
   set normalization(bool enabled) {
     _normalization = enabled;
-    _fireAndForget(
-      _applyNormalization(_window.isEmpty ? null : _window.first.stream),
-      'normalization',
-    );
+    _applyNormalization(_window.isEmpty ? null : _window.first.stream);
   }
 
   // ---------------------------------------------------------------------
@@ -543,7 +538,7 @@ class OctoAudioHandler extends BaseAudioHandler
     _window.add(loaded);
     try {
       await _setLoop(plan.loopCurrent);
-      await _applyNormalization(stream);
+      _applyNormalization(stream);
       await _player.setAudioSources([
         _sourceFor(loaded),
       ], initialPosition: position);
@@ -658,7 +653,7 @@ class OctoAudioHandler extends BaseAudioHandler
     _window.removeAt(0);
     _queue.jump(position);
     _publishCurrent();
-    unawaited(_applyNormalization(arrived.stream));
+    _applyNormalization(arrived.stream);
     try {
       await _setLoop(planWindow(_queue).loopCurrent);
       await _player.removeAudioSourceAt(0);
@@ -746,7 +741,12 @@ class OctoAudioHandler extends BaseAudioHandler
       await _rebuild(position: at);
       return;
     }
-    if (_network.offline) {
+    // ExoPlayer says "Source error" for a dropped connection and a bad
+    // stream alike, so ask whether the network works before blaming the song.
+    final gen = _gen;
+    final online = !_network.offline && await _network.check();
+    if (gen != _gen) return;
+    if (!online) {
       await _waitForNetwork(entry, at, resume: resume);
       return;
     }
@@ -771,7 +771,7 @@ class OctoAudioHandler extends BaseAudioHandler
       queueLength: _queue.length,
       skipOnFailure: skipOnFailure,
       hasNext: next != null && next != position,
-      networkWide: error is RateLimited,
+      networkWide: error is RateLimited || error is BotCheck,
     );
     if (step == AfterFailure.skip) {
       _errors.add(PlaybackError(skippingMessage(message), videoId: song.id));
@@ -856,6 +856,7 @@ class OctoAudioHandler extends BaseAudioHandler
     final wait = _waiting;
     if (wait == null || !_networkDelayDone || _network.offline) return;
     _cancelNetworkWait();
+    _resolver.networkChanged();
     final current = _queue.currentEntry;
     if (current == null) return;
     _networkRetries++;
@@ -1047,20 +1048,11 @@ class OctoAudioHandler extends BaseAudioHandler
     if (_player.loopMode != mode) await _player.setLoopMode(mode);
   }
 
-  Future<void> _applyNormalization(ResolvedStream? stream) async {
-    final gain = _normalization
-        ? normalizationGainDb(stream?.loudnessDb)
-        : null;
-    try {
-      if (gain == null) {
-        await _loudness.setEnabled(false);
-        return;
-      }
-      await _loudness.setTargetGain(gain);
-      await _loudness.setEnabled(true);
-    } on Object catch (e) {
-      _log('Loudness enhancer: $e');
-    }
+  void _applyNormalization(ResolvedStream? stream) {
+    _normalizationVolume = _normalization
+        ? normalizationVolume(stream?.loudnessDb)
+        : 1.0;
+    _applyVolume();
   }
 
   void _setMuted(bool muted) {
@@ -1070,7 +1062,13 @@ class OctoAudioHandler extends BaseAudioHandler
   }
 
   void _applyVolume() => _fireAndForget(
-    _player.setVolume(playerVolume(ducked: _ducked, muted: _muted)),
+    _player.setVolume(
+      playerVolume(
+        ducked: _ducked,
+        muted: _muted,
+        normalization: _normalizationVolume,
+      ),
+    ),
     'volume',
   );
 

@@ -24,7 +24,7 @@ class _Rig {
       resolver: resolver,
       repo: unusedRepository(),
       network: network,
-      createPlayer: (_) => player,
+      createPlayer: () => player,
       timings: FailureTimings(
         retryDelay: (_) => const Duration(milliseconds: 20),
         waitLimit: waitLimit,
@@ -128,6 +128,41 @@ void main() {
     expect(rig.resolver.calls, ['a']);
     expect(rig.errors.single.fatal, isTrue);
     expect(rig.errors.single.message, contains('limiting requests'));
+    await rig.dispose();
+  });
+
+  test('a bot check stops at once: it is about the network, not the song', () async {
+    final rig = _Rig({
+      'a': [const BotCheck('x')],
+    });
+    await rig.handler.playSongs([song('a'), song('b'), song('c')]);
+    await _settle();
+
+    expect(rig.resolver.calls, ['a']);
+    expect(rig.errors.single.fatal, isTrue);
+    await rig.dispose();
+  });
+
+  test('a stream that keeps dropping on a dead connection waits instead of skipping', () async {
+    final rig = _Rig({});
+    await rig.handler.playSongs([song('a'), song('b')]);
+    await _settle();
+    for (var i = 0; i < maxRecoveriesPerSong; i++) {
+      rig.player.emitError();
+      await _settle();
+    }
+    rig.online = false;
+    rig.player.positionValue = const Duration(seconds: 40);
+    rig.player.emitError();
+    await _settle();
+    expect(rig.handler.nowPlaying.index, 0);
+    expect(rig.handler.waitingForNetwork, isTrue);
+
+    rig.online = true;
+    await _until(() => !rig.handler.waitingForNetwork);
+    await _settle();
+    expect(rig.handler.nowPlaying.index, 0);
+    expect(rig.player.loads.last.position, const Duration(seconds: 40));
     await rig.dispose();
   });
 

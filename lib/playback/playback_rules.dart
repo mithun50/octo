@@ -2,6 +2,8 @@
 /// apart so they can be unit tested without a device.
 library;
 
+import 'dart:math' as math;
+
 import 'queue_controller.dart';
 
 /// Mochy `MAX_CONSECUTIVE_ERR` (MusicService.kt:5398): after this many items
@@ -69,7 +71,8 @@ enum AfterFailure {
 /// row failed. Stops when skipping is off ("don't skip on failure"), when
 /// nothing follows, after [maxConsecutiveFailures], once every song of a
 /// shorter queue failed (repeat all would loop), and at once for
-/// [networkWide] failures (a rate limit fails every song the same way).
+/// [networkWide] failures (a rate limit or a bot check fails every song the
+/// same way).
 AfterFailure afterSongFailure({
   required int failures,
   required int queueLength,
@@ -124,24 +127,31 @@ const int infiniteQueueThreshold = 3;
 /// Volume while another app holds a "may duck" focus (Requirement 12.2).
 const double duckVolume = 0.2;
 
-/// Loudness normalization limits in dB. Mochy applies `-loudnessDb * 100` mB
-/// clamped to [-1500, 300] mB (MusicService.kt:5407-5408).
+/// The most loudness normalization turns a loud song down, in dB.
 const double minNormalizationGainDb = -15.0;
-const double maxNormalizationGainDb = 3.0;
 
 bool restartsOnPrevious(Duration position) =>
     position > previousRestartThreshold;
 
-/// The loudness enhancer target gain in dB for a stream's `loudnessDb`, or
-/// null (enhancer off) when the stream has no loudness data.
-double? normalizationGainDb(double? loudnessDb) {
-  if (loudnessDb == null || !loudnessDb.isFinite) return null;
-  return (-loudnessDb).clamp(minNormalizationGainDb, maxNormalizationGainDb);
+/// The volume factor (0 to 1) that brings a stream [loudnessDb] dB above the
+/// reference level down to it: `10^(-loudnessDb / 20)`.
+///
+/// Like YouTube, it only turns loud songs down. Quiet ones stay as they are:
+/// turning them up needs Android's LoudnessEnhancer, whose compressor
+/// changes how the song sounds.
+double normalizationVolume(double? loudnessDb) {
+  if (loudnessDb == null || !loudnessDb.isFinite) return 1.0;
+  final gain = (-loudnessDb).clamp(minNormalizationGainDb, 0.0);
+  return math.pow(10, gain / 20).toDouble();
 }
 
-/// The player volume for the current focus state.
-double playerVolume({required bool ducked, bool muted = false}) =>
-    muted ? 0.0 : (ducked ? duckVolume : 1.0);
+/// The player volume for the current focus state, with the song's
+/// [normalization] factor.
+double playerVolume({
+  required bool ducked,
+  bool muted = false,
+  double normalization = 1.0,
+}) => muted ? 0.0 : (ducked ? duckVolume : 1.0) * normalization;
 
 final RegExp _expiredStatus = RegExp(r'\b(403|410)\b');
 

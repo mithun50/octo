@@ -3,24 +3,25 @@ import 'package:octo/playback/playback_rules.dart';
 import 'package:octo/playback/queue_controller.dart';
 
 void main() {
-  group('normalizationGainDb', () {
-    test('is off without loudness data', () {
-      expect(normalizationGainDb(null), isNull);
-      expect(normalizationGainDb(double.nan), isNull);
-      expect(normalizationGainDb(double.infinity), isNull);
+  group('normalizationVolume', () {
+    test('is full volume without loudness data', () {
+      expect(normalizationVolume(null), 1.0);
+      expect(normalizationVolume(double.nan), 1.0);
+      expect(normalizationVolume(double.infinity), 1.0);
     });
 
-    test('is the negated loudness inside the limits', () {
-      expect(normalizationGainDb(5.0), -5.0);
-      expect(normalizationGainDb(-2.5), 2.5);
-      expect(normalizationGainDb(0.0), 0.0);
+    test('turns loud songs down by exactly their excess', () {
+      expect(normalizationVolume(6.0206), closeTo(0.5, 0.0001));
+      expect(normalizationVolume(3.41), closeTo(0.675, 0.001));
+      expect(normalizationVolume(0.0), 1.0);
+      expect(normalizationVolume(40.0), closeTo(0.178, 0.001));
     });
 
-    test('is clamped to -15 dB and +3 dB', () {
-      expect(normalizationGainDb(20.0), -15.0);
-      expect(normalizationGainDb(15.0), -15.0);
-      expect(normalizationGainDb(-8.5), 3.0);
-      expect(normalizationGainDb(-3.0), 3.0);
+    test('never turns quiet songs up', () => expect(normalizationVolume(-8.5), 1.0));
+
+    test('multiplies with ducking', () {
+      expect(playerVolume(ducked: true, normalization: 0.5), closeTo(0.1, 0.0001));
+      expect(playerVolume(ducked: false, muted: true, normalization: 0.5), 0.0);
     });
   });
 
