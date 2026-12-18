@@ -83,6 +83,22 @@ void main() {
     expect(s.api.count('player'), 1);
   });
 
+  test('a visitor id googlevideo refuses is replaced, and the new one is kept', () async {
+    final s = _setup([_ok()], probe: [403, 206]);
+    final stream = await s.resolver.resolve('vid');
+    expect(stream.client, StreamResolver.mainClient.label);
+    expect(_askedClients(s.api), ['VISIONOS', 'VISIONOS']);
+    expect(s.api.count('visitor_id'), 2);
+    await s.resolver.resolve('next');
+    expect(s.api.count('visitor_id'), 2);
+  });
+
+  test('refused again and again: a few fresh visitor ids, then the other clients', () async {
+    final s = _setup([_ok()], probe: [403]);
+    await expectLater(s.resolver.resolve('vid'), throwsA(isA<Unavailable>()));
+    expect(_askedClients(s.api).where((c) => c == 'VISIONOS'), hasLength(1 + StreamResolver.maxVisitorRenewals));
+  });
+
   test('premium-only and age gates have their own classes', () async {
     final premium = _setup([_status('UNPLAYABLE', 'This video is only available to Music Premium members')]);
     await expectLater(premium.resolver.resolve('vid'), throwsA(isA<PremiumOnly>()));
@@ -99,6 +115,34 @@ void main() {
     s.resolver.invalidate('vid');
     await s.resolver.resolve('vid');
     expect(s.api.count('player'), 2);
+  });
+
+  group('a weak connection is not mistaken for YouTube refusing the song', () {
+    final bot = _status('LOGIN_REQUIRED', "Sign in to confirm you're not a bot");
+
+    test('visionOS timed out, the fallback clients are refused', () async {
+      // three attempts for visionOS, then every fallback answers with a bot check
+      final s = _setup([
+        DioExceptionType.receiveTimeout,
+        DioExceptionType.receiveTimeout,
+        DioExceptionType.receiveTimeout,
+        bot,
+      ]);
+      await expectLater(s.resolver.resolve('vid'), throwsA(isA<NetworkFailure>()));
+    });
+
+    test('the visionOS stream probe dropped, the fallback streams answer 403', () async {
+      final s = _setup([_ok()], probe: [DioExceptionType.connectionTimeout, 403]);
+      await expectLater(s.resolver.resolve('vid'), throwsA(isA<NetworkFailure>()));
+    });
+
+    test('offline while visionOS rests after a bot check', () async {
+      final s = _setup([bot, bot, _status('UNPLAYABLE'), _status('UNPLAYABLE'), _status('UNPLAYABLE'),
+          _status('UNPLAYABLE'), _status('UNPLAYABLE'), DioExceptionType.connectionError]);
+      await expectLater(s.resolver.resolve('vid'), throwsA(isA<BotCheck>()));
+      expect(s.resolver.mainClientRestingUntil, isNotNull);
+      await expectLater(s.resolver.resolve('other'), throwsA(isA<NetworkFailure>()));
+    });
   });
 
   test('note() adds a line to the playback log', () {

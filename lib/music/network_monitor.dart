@@ -31,15 +31,15 @@ class NetworkMonitor {
     probe: Platform.environment['FLUTTER_TEST'] == 'true' ? null : youTubeProbe(),
   );
 
-  /// Pauses before each probe while offline: 2, 4, 8, 15, then every 30 s
-  /// (Mochy waits 3 s doubling up to 30 s between stream retries,
-  /// MusicService.kt `waitOnNetworkError`).
+  /// Pauses before each probe while offline: 2, 3, 5, then every 8 s. The
+  /// probe is an empty answer and stops with the wait, so asking often costs
+  /// next to nothing, while a long pause keeps the music silent after the
+  /// connection is back.
   static const List<Duration> defaultProbeDelays = [
     Duration(seconds: 2),
-    Duration(seconds: 4),
+    Duration(seconds: 3),
+    Duration(seconds: 5),
     Duration(seconds: 8),
-    Duration(seconds: 15),
-    Duration(seconds: 30),
   ];
 
   /// Going offline again sooner than this after coming back continues the
@@ -89,6 +89,18 @@ class NetworkMonitor {
     _offline = true;
     _changes.add(false);
     _schedule();
+  }
+
+  /// Asks once, now, whether the connection works, without changing
+  /// [offline]. True without a [probe].
+  Future<bool> check() async {
+    final ask = probe;
+    if (ask == null) return true;
+    try {
+      return await ask();
+    } on Object {
+      return false;
+    }
   }
 
   /// A request got an answer.

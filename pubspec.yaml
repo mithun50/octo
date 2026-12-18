@@ -13,6 +13,7 @@ dependencies:
   clock: ^1.1.2
   crypto: ^3.0.8
   dio: ^5.11.1
+  file_selector: ^1.1.0
   flutter:
     sdk: flutter
   flutter_riverpod: ^3.5.0

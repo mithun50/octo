@@ -58,6 +58,13 @@ class InnerTube {
   static const int maxAttempts = 3;
   static const Duration initialRetryDelay = Duration(milliseconds: 500);
 
+  /// How long one `player` request may take, and how often it is tried. A
+  /// tap on a song waits for this, so it is far shorter than the catalogue's
+  /// 90 s: a Wi-Fi that is connected but passes nothing must show within
+  /// seconds. Dio's own timeouts stay as the outer limit.
+  static const Duration playerTimeout = Duration(seconds: 12);
+  static const int playerAttempts = 2;
+
   static const String _swJsDataUrl = 'https://music.youtube.com/sw.js_data';
   static final RegExp _visitorDataPattern = RegExp(r'^Cg[t|s]');
 
@@ -129,6 +136,8 @@ class InnerTube {
       client,
       {'context': client.toContext(gl: gl, hl: hl)},
       visitor: null,
+      attempts: 1,
+      timeout: playerTimeout,
     );
     final v = jStr(json, ['responseContext', 'visitorData']);
     if (v == null || v.isEmpty) {
@@ -149,7 +158,9 @@ class InnerTube {
     if (known != null) return known;
     try {
       return await visitorId(client);
-    } on Exception {
+    } on Exception catch (e) {
+      // No connection: the player request would only wait for it again.
+      if (isTransportFailure(e)) rethrow;
       // Mochy sends the request without one when YouTube won't mint.
       return null;
     }
@@ -277,6 +288,8 @@ class InnerTube {
       body,
       visitor: visitor,
       retryRateLimit: false,
+      attempts: playerAttempts,
+      timeout: playerTimeout,
     );
   }
 
@@ -307,18 +320,36 @@ class InnerTube {
     required String? visitor,
     Map<String, dynamic> query = const {},
     bool retryRateLimit = true,
+    int attempts = maxAttempts,
+    Duration? timeout,
   }) async {
     final resp = await _withRetry(
-      () => _dio.post<Object>(
-        url,
-        data: body,
-        queryParameters: {'prettyPrint': 'false', ...query},
-        options: Options(
-          headers: headersFor(client, visitor: visitor),
-          responseType: ResponseType.json,
-        ),
-      ),
+      () async {
+        final cancel = CancelToken();
+        final answer = _dio.post<Object>(
+          url,
+          data: body,
+          queryParameters: {'prettyPrint': 'false', ...query},
+          cancelToken: cancel,
+          options: Options(
+            headers: headersFor(client, visitor: visitor),
+            responseType: ResponseType.json,
+          ),
+        );
+        if (timeout == null) return answer;
+        return answer.timeout(
+          timeout,
+          onTimeout: () {
+            cancel.cancel();
+            throw DioException.receiveTimeout(
+              timeout: timeout,
+              requestOptions: RequestOptions(path: url),
+            );
+          },
+        );
+      },
       retryRateLimit: retryRateLimit,
+      attempts: attempts,
     );
     return _asJsonMap(resp.data);
   }
@@ -347,13 +378,14 @@ class InnerTube {
   Future<T> _withRetry<T>(
     Future<T> Function() block, {
     bool retryRateLimit = true,
+    int attempts = maxAttempts,
   }) async {
     var delay = retryDelay;
     for (var attempt = 1; ; attempt++) {
       try {
         return await block();
       } on DioException catch (e) {
-        if (attempt >= maxAttempts || !_retries(e, retryRateLimit)) rethrow;
+        if (attempt >= attempts || !_retries(e, retryRateLimit)) rethrow;
         var wait = delay;
         if (httpStatusOf(e) == 429) {
           // Give the limit some room: the server's Retry-After when short,

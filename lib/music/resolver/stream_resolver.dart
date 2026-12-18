@@ -50,8 +50,8 @@ class ResolvedStream {
   final int bitrate;
   final int? contentLength;
 
-  /// `playerConfig.audioConfig.loudnessDb ?? perceptualLoudnessDb`, for
-  /// loudness normalization.
+  /// How many dB the track is louder than YouTube's reference level
+  /// ([loudnessDbOf]), for loudness normalization.
   final double? loudnessDb;
 
   /// The serving client's label ([YouTubeClient.label]), e.g. "visionOS".
@@ -198,6 +198,25 @@ String? codecOf(String mimeType) {
   if (m == null) return null;
   final first = m.group(1)!.split(',').first.trim();
   return first.isEmpty ? null : first;
+}
+
+/// YouTube's reference level, the same -14 LUFS Spotify plays at by default.
+const double referenceLoudnessLkfs = -14;
+
+/// How many dB louder than [referenceLoudnessLkfs] a player answer's
+/// `playerConfig.audioConfig` says the track is, or null.
+///
+/// `loudnessDb` is that difference already, but visionOS and iPadOS leave it
+/// out and only send the absolute level (`trackAbsoluteLoudnessLkfs`, and
+/// `perceptualLoudnessDb` with the same value): -10.6 there means 3.4 dB too
+/// loud, not 10.6 dB too quiet.
+double? loudnessDbOf(Map<String, dynamic>? audioConfig) {
+  final relative = jDouble(audioConfig, const ['loudnessDb']);
+  if (relative != null) return relative;
+  final absolute =
+      jDouble(audioConfig, const ['trackAbsoluteLoudnessLkfs']) ??
+      jDouble(audioConfig, const ['perceptualLoudnessDb']);
+  return absolute == null ? null : absolute - referenceLoudnessLkfs;
 }
 
 int _codecRank(String? codec) {
@@ -357,9 +376,19 @@ class _Walk {
   int probeAnswers = 0;
   int probeTransportErrors = 0;
 
+  /// The connection dropped while asking the main client or probing its
+  /// stream. The fallback clients are often refused (a bot check, HTTP 403)
+  /// where the main one is not, so their refusals then say nothing about
+  /// the song.
+  bool mainUnreached = false;
+
+  /// The last stream probe was answered with HTTP 403.
+  bool streamRefused = false;
+
   /// Nothing reached YouTube or googlevideo: every player request, or every
   /// stream probe of the answers that came back, failed without an answer.
   bool get lostConnection =>
+      mainUnreached ||
       (httpAnswers == 0 && transportErrors > 0) ||
       (probeAnswers == 0 && probeTransportErrors > 0);
 }
@@ -380,8 +409,9 @@ class StreamResolver {
     : _probeDio =
           probeDio ??
           createMusicDio(
-            connectTimeout: const Duration(seconds: 15),
-            receiveTimeout: const Duration(seconds: 20),
+            // together the 12 s a probe may take (the Android adapter adds them)
+            connectTimeout: const Duration(seconds: 5),
+            receiveTimeout: const Duration(seconds: 7),
           ),
       _clock = clock ?? DateTime.now;
 
@@ -406,6 +436,12 @@ class StreamResolver {
 
   /// How long [mainClient] is left alone after two bot checks in a row.
   static const Duration botCheckRest = Duration(minutes: 30);
+
+  /// How often [mainClient] gets a new visitor id when googlevideo refuses its
+  /// stream. Measured 2026-12-18: 8 of 26 fresh ids were refused (HTTP 403)
+  /// for every song and stayed so, the others played everything. Five more
+  /// tries of about 0.7 s leave 1 failure in 1000, and a good id is kept.
+  static const int maxVisitorRenewals = 5;
 
   /// Probed when a format has no `contentLength`: just past the ~786 KB an
   /// untokened URL serves.
@@ -476,16 +512,6 @@ class StreamResolver {
       'INFO',
       'Resolving $videoId (${quality.name}${metered ? ', metered' : ''})',
     );
-    // IPADOS and ANDROID_VR send the web player's visitor id.
-    final visitor = _it.visitorData;
-    if (visitor == null || visitor.isEmpty) {
-      try {
-        await _it.ensureVisitorData();
-      } on Exception catch (e) {
-        _add('WARNING', 'Could not fetch visitorData: ${_shortReason(e)}');
-      }
-    }
-
     final walk = _Walk();
     final clients = <YouTubeClient>[];
     final resting = mainClientRestingUntil;
@@ -500,12 +526,48 @@ class StreamResolver {
       clients.add(mainClient);
     }
     clients.addAll(fallbackClients);
+    // Resting only moves the main client to the end: the others rarely serve
+    // a whole song, so leaving it out would stop all playback.
+    if (resting != null) clients.add(mainClient);
 
+    var visitorAsked = false;
     for (final client in clients) {
+      // Every client lives on the same Google hosts: when the main one can't
+      // be reached, the rest only make the listener wait. The player tries
+      // again by itself once the connection is back.
+      if (walk.httpAnswers == 0 &&
+          (walk.mainUnreached || walk.transportErrors >= 2)) {
+        _add('WARNING', 'No connection: not asking the other clients');
+        break;
+      }
+      // IPADOS and ANDROID_VR send the web player's visitor id; the main
+      // client has its own, so it does not wait for this.
+      if (!client.ownVisitorId && !visitorAsked) {
+        visitorAsked = true;
+        await _ensureVisitor();
+      }
       _add('DEBUG', 'Trying ${client.label}');
       final answer = await _playerFor(client, videoId, walk);
       if (answer == null) continue;
-      final stream = await _streamFrom(client, answer, quality, metered, walk);
+      var stream = await _streamFrom(client, answer, quality, metered, walk);
+      for (
+        var i = 0;
+        i < maxVisitorRenewals &&
+            stream == null &&
+            walk.streamRefused &&
+            client == mainClient;
+        i++
+      ) {
+        _add(
+          'WARNING',
+          '${client.label} streams are refused for this visitor id: asking '
+              'again with a fresh one',
+        );
+        if (!await _renewVisitor(client)) break;
+        final again = await _ask(client, videoId, walk);
+        if (again == null) break;
+        stream = await _streamFrom(client, again, quality, metered, walk);
+      }
       if (stream != null) {
         _cache[videoId] = _CacheEntry(stream, quality, metered);
         _add(
@@ -523,6 +585,34 @@ class StreamResolver {
     throw failure;
   }
 
+  Future<void> _ensureVisitor() async {
+    final visitor = _it.visitorData;
+    if (visitor != null && visitor.isNotEmpty) return;
+    try {
+      await _it.ensureVisitorData().timeout(InnerTube.playerTimeout);
+    } on Exception catch (e) {
+      _add('WARNING', 'Could not fetch visitorData: ${_shortReason(e)}');
+    }
+  }
+
+  Future<bool> _renewVisitor(YouTubeClient client) async {
+    try {
+      await _it.visitorId(client);
+      return true;
+    } on Exception catch (e) {
+      _add('WARNING', 'Could not mint a fresh visitor id: ${_shortReason(e)}');
+      return false;
+    }
+  }
+
+  /// The connection came back, perhaps through another network (Wi-Fi to
+  /// mobile data): a bot check against the old one no longer counts.
+  void networkChanged() {
+    if (_mainRestingUntil == null) return;
+    _mainRestingUntil = null;
+    _add('INFO', 'Connection back: ${mainClient.label} is asked first again');
+  }
+
   /// Asks [client] for the player answer. For [mainClient] a bot check gets
   /// one fresh visitor id and one more ask; a second bot check rests it.
   Future<Map<String, dynamic>?> _playerFor(
@@ -532,18 +622,17 @@ class StreamResolver {
   ) async {
     var answer = await _ask(client, videoId, walk);
     if (answer == null || client != mainClient || !_isBotCheck(answer)) {
+      if (answer != null && client == mainClient) _mainRestingUntil = null;
       return answer;
     }
+    // Already resting: one ask was enough.
+    if (mainClientRestingUntil != null) return answer;
     _add(
       'BOT',
       'Bot check from ${client.label} (${_reasonOf(answer)}): minting a '
           'fresh visitor id and asking once more',
     );
-    try {
-      await _it.visitorId(client);
-    } on Exception catch (e) {
-      _add('WARNING', 'Could not mint a fresh visitor id: ${_shortReason(e)}');
-    }
+    await _renewVisitor(client);
     answer = await _ask(client, videoId, walk);
     if (answer != null && _isBotCheck(answer)) {
       _mainRestingUntil = _clock().add(botCheckRest);
@@ -577,6 +666,7 @@ class StreamResolver {
         walk.httpAnswers++;
       } else {
         walk.transportErrors++;
+        if (client == mainClient) walk.mainUnreached = true;
       }
       final why = _shortReason(e);
       walk.failures.add('${client.label}: $why');
@@ -603,6 +693,7 @@ class StreamResolver {
     bool metered,
     _Walk walk,
   ) async {
+    walk.streamRefused = false;
     final status = jStr(answer, const ['playabilityStatus', 'status']) ?? 'UNKNOWN';
     final reason = jStr(answer, const ['playabilityStatus', 'reason']);
     if (status != 'OK') {
@@ -643,9 +734,7 @@ class StreamResolver {
       return null;
     }
     final audioConfig = jMap(answer, const ['playerConfig', 'audioConfig']);
-    final loudness =
-        jDouble(audioConfig, const ['loudnessDb']) ??
-        jDouble(audioConfig, const ['perceptualLoudnessDb']);
+    final loudness = loudnessDbOf(audioConfig);
     final headers = client.streamHeaders;
 
     var direct = 0;
@@ -659,10 +748,12 @@ class StreamResolver {
       final itag = jInt(format, const ['itag']) ?? 0;
       final length = jInt(format, const ['contentLength']);
       final probe = await _probe(url, headers, length);
+      walk.streamRefused = probe.status == 403;
       if (probe.status != null) {
         walk.probeAnswers++;
       } else {
         walk.probeTransportErrors++;
+        if (client == mainClient) walk.mainUnreached = true;
       }
       if (probe.ok) {
         return ResolvedStream(
@@ -684,8 +775,9 @@ class StreamResolver {
         'Stream rejected: ${client.label} itag $itag (${probe.describe})',
       );
       // A 403 is googlevideo refusing this client's untokened URLs, which
-      // every format of the answer shares; other failures may be per format.
-      if (probe.status == 403) break;
+      // every format of the answer shares, and no answer at all is the
+      // connection; other failures may be per format.
+      if (probe.status == 403 || probe.status == null) break;
     }
     if (direct == 0) {
       walk.failures.add('${client.label}: only ciphered formats');
@@ -736,20 +828,21 @@ class StreamResolver {
     }
   }
 
-  /// The failure class, most specific first: a premium-only or bot-check
-  /// answer explains the failure whatever else happened, then an age or
-  /// sign-in gate, then a connection lost along the way, then "YouTube
-  /// would not stream it".
+  /// The failure class: a premium-only answer is about the song whatever
+  /// else happened. Then a lost connection, which the player waits out: what
+  /// the other clients refused may well play once visionOS can be reached.
+  /// Then a bot check, an age or sign-in gate, and "YouTube would not stream
+  /// it".
   StreamFailure _failureOf(_Walk walk) {
     final attempts = List<String>.unmodifiable(walk.failures);
     final summary = attempts.isEmpty ? 'no client answered' : attempts.first;
     if (walk.premiumOnly) return PremiumOnly(summary, attempts);
+    if (walk.lostConnection) return NetworkFailure(summary, attempts);
     if (walk.botChecked) return BotCheck(summary, attempts);
     final restricted = walk.restrictedStatus;
     if (restricted != null) {
       return Restricted(restricted, walk.restrictedReason, attempts);
     }
-    if (walk.lostConnection) return NetworkFailure(summary, attempts);
     return Unavailable(attempts);
   }
 

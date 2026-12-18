@@ -10,6 +10,7 @@ import '../../core/design/responsive.dart';
 import '../../core/design/widgets.dart';
 import '../../library/library_store.dart';
 import '../../music/models.dart' hide ArtistPage;
+import '../import/import_page.dart';
 import '../music/collection_page.dart';
 import '../music/reco/reco_engine.dart' show normalizeName;
 import '../music/widgets/art.dart';
@@ -30,7 +31,8 @@ class LibraryPage extends ConsumerStatefulWidget {
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-const _chips = ['All', 'Liked', 'History', 'Artists'];
+const _chips = ['All', 'Liked', 'History', 'Artists', 'Playlists'];
+const _historyChip = 2, _artistsChip = 3, _playlistsChip = 4;
 
 class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _scroll = ScrollController();
@@ -59,6 +61,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (q == _lastQuery) return;
     setState(() => _lastQuery = q);
   }
+
+  void _openImport() => pushPage<void>(context, const ImportPage());
 
   void _openLiked() => pushPage<void>(context, const CollectionPage.liked());
 
@@ -92,6 +96,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final query = _lastQuery;
     return OctoTabPage(
       title: 'Library',
+      trailing: CircleAction(
+        icon: Icons.playlist_add_rounded,
+        semanticLabel: 'Import a playlist',
+        onTap: _openImport,
+      ),
       controller: _scroll,
       maxContentWidth: OctoLayout.contentMaxWidth,
       slivers: [
@@ -111,8 +120,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         else
           ...switch (_chip) {
             1 => _likedSlivers(library),
-            2 => _historySlivers(library),
-            3 => _artistSlivers(library),
+            _playlistsChip => _playlistSlivers(library),
+            _historyChip => _historySlivers(library),
+            _artistsChip => _artistSlivers(library),
             _ => _allSlivers(library),
           },
       ],
@@ -157,14 +167,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 label: 'History',
                 count: library.history.length,
                 covers: [for (final s in distinctPlayed.take(2)) s.thumbnail],
-                onTap: () => setState(() => _chip = 2),
+                onTap: () => setState(() => _chip = _historyChip),
               ),
               _CountCard(
                 label: 'Artists',
                 count: library.artists.length,
                 covers: [for (final a in library.artists.take(2)) a.thumbnail],
                 round: true,
-                onTap: () => setState(() => _chip = 3),
+                onTap: () => setState(() => _chip = _artistsChip),
               ),
               _CountCard(
                 label: 'Watchlist',
@@ -175,6 +185,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           );
         }),
       ),
+      if (library.playlists.isNotEmpty) ...[
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 30),
+            child: SectionHeader(
+              title: 'Playlists',
+              inset: 24,
+              onTap: () => setState(() => _chip = _playlistsChip),
+            ),
+          ),
+        ),
+        _playlistRows(library.playlists.take(3).toList()),
+      ],
       if (library.liked.isNotEmpty) ...[
         SliverToBoxAdapter(
           child: Padding(
@@ -192,7 +215,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 30),
-            child: SectionHeader(title: 'Recently played', inset: 24, onTap: () => setState(() => _chip = 2)),
+            child: SectionHeader(title: 'Recently played', inset: 24, onTap: () => setState(() => _chip = _historyChip)),
           ),
         ),
         SliverList.builder(
@@ -205,12 +228,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: 30),
-            child: SectionHeader(title: 'Your artists', inset: 24, onTap: () => setState(() => _chip = 3)),
+            child: SectionHeader(title: 'Your artists', inset: 24, onTap: () => setState(() => _chip = _artistsChip)),
           ),
         ),
         SliverToBoxAdapter(child: _ArtistStrip(artists: library.artists)),
       ],
-      if (library.liked.isEmpty && library.history.isEmpty && library.artists.isEmpty)
+      if (library.liked.isEmpty &&
+          library.history.isEmpty &&
+          library.artists.isEmpty &&
+          library.playlists.isEmpty)
         const SliverToBoxAdapter(child: _Empty(text: 'Songs you like and play, and artists you follow, collect here.')),
     ];
   }
@@ -255,6 +281,41 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       ),
     ];
   }
+
+  Widget _playlistRows(List<LocalPlaylist> playlists) => SliverList.builder(
+        itemCount: playlists.length,
+        itemBuilder: (context, i) {
+          final p = playlists[i];
+          return ItemRow(
+            item: PlaylistItem(
+              id: p.id,
+              title: p.name,
+              author: p.author,
+              songCountText: '${p.songs.length} ${p.songs.length == 1 ? 'song' : 'songs'}',
+              thumbnail: p.thumbnail,
+            ),
+            onTap: () => pushPage<void>(context, CollectionPage.local(playlistId: p.id)),
+          );
+        },
+      );
+
+  List<Widget> _playlistSlivers(LibraryState library) => [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: LightPill(label: 'Import', icon: Icons.playlist_add_rounded, onTap: _openImport),
+            ),
+          ),
+        ),
+        if (library.playlists.isEmpty)
+          const SliverToBoxAdapter(
+            child: _Empty(text: 'Bring your playlists from Spotify or YouTube: paste a link and Octo finds the songs.'),
+          )
+        else
+          _playlistRows(library.playlists),
+      ];
 
   List<Widget> _historySlivers(LibraryState library) {
     final history = library.history;
@@ -335,7 +396,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     bool hit(String text) => normalizeName(text).contains(q);
     final seen = <String>{};
     final songs = <SongItem>[
-      for (final s in [...library.liked, ...library.recentSongs])
+      for (final s in [
+        ...library.liked,
+        ...library.recentSongs,
+        for (final p in library.playlists) ...p.songs,
+      ])
         if ((hit(s.title) || hit(s.artistsText) || hit(s.album?.name ?? '')) && seen.add(s.id)) s,
     ];
     final artists = [

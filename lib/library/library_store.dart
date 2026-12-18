@@ -88,6 +88,38 @@ class FollowedArtist {
       );
 }
 
+/// A playlist kept on this phone, made by an import.
+@immutable
+class LocalPlaylist {
+  const LocalPlaylist({required this.id, required this.name, required this.songs, required this.at, this.author, this.cover});
+  final String id;
+  final String name;
+  final String? author;
+  final String? cover;
+  final List<SongItem> songs;
+  final DateTime at;
+
+  /// The playlist's own picture, else its first song's.
+  String? get thumbnail => cover ?? songs.firstOrNull?.thumbnail;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'author': ?author,
+        'cover': ?cover,
+        'at': at.millisecondsSinceEpoch,
+        'songs': [for (final s in songs) songToJson(s)],
+      };
+  static LocalPlaylist fromJson(Map<String, dynamic> j) => LocalPlaylist(
+        id: j['id'] as String,
+        name: j['name'] as String? ?? '',
+        author: j['author'] as String?,
+        cover: j['cover'] as String?,
+        songs: [for (final s in (j['songs'] as List? ?? const [])) songFromJson((s as Map).cast<String, dynamic>())],
+        at: DateTime.fromMillisecondsSinceEpoch(j['at'] as int? ?? 0),
+      );
+}
+
 /// A movie or show saved from a provider.
 @immutable
 class WatchlistEntry {
@@ -118,7 +150,11 @@ class LibraryState {
     this.watchlist = const [],
     this.searches = const [],
     this.skips = const [],
+    this.playlists = const [],
   });
+
+  /// Newest first.
+  final List<LocalPlaylist> playlists;
 
   /// Early skips, newest first, at most [LibraryStore.maxSkips].
   final List<SkipEvent> skips;
@@ -153,6 +189,7 @@ class LibraryState {
     List<WatchlistEntry>? watchlist,
     List<String>? searches,
     List<SkipEvent>? skips,
+    List<LocalPlaylist>? playlists,
   }) =>
       LibraryState(
         liked: liked ?? this.liked,
@@ -161,6 +198,7 @@ class LibraryState {
         watchlist: watchlist ?? this.watchlist,
         searches: searches ?? this.searches,
         skips: skips ?? this.skips,
+        playlists: playlists ?? this.playlists,
       );
 
   Map<String, dynamic> toJson() => {
@@ -171,6 +209,7 @@ class LibraryState {
         'watchlist': [for (final w in watchlist) w.toJson()],
         'searches': searches,
         'skips': [for (final s in skips) s.toJson()],
+        'playlists': [for (final p in playlists) p.toJson()],
       };
 
   static LibraryState fromJson(Map<String, dynamic> j) {
@@ -193,6 +232,7 @@ class LibraryState {
       watchlist: list('watchlist', WatchlistEntry.fromJson),
       searches: [for (final s in (j['searches'] as List? ?? const [])) if (s is String) s],
       skips: list('skips', SkipEvent.fromJson),
+      playlists: list('playlists', LocalPlaylist.fromJson),
     );
   }
 }
@@ -248,6 +288,7 @@ class LibraryStore extends Notifier<LibraryState> {
           watchlist: [...now.watchlist, ...loaded.watchlist.where((w) => !now.inWatchlist(w.key))],
           searches: [...now.searches, ...loaded.searches.where((s) => !now.searches.contains(s))],
           skips: [...now.skips, ...loaded.skips],
+          playlists: [...now.playlists, ...loaded.playlists],
         );
       }
     } catch (e) {
@@ -292,6 +333,33 @@ class LibraryStore extends Notifier<LibraryState> {
         : [song, ...state.liked];
     _changed(state.copyWith(liked: liked));
   }
+
+  /// Likes every song of [songs] that is not liked yet, in their order on top
+  /// of the list. Returns how many were new.
+  int likeAll(Iterable<SongItem> songs) {
+    final known = {for (final s in state.liked) s.id};
+    final added = [for (final s in songs) if (known.add(s.id)) s];
+    if (added.isNotEmpty) _changed(state.copyWith(liked: [...added, ...state.liked]));
+    return added.length;
+  }
+
+  /// Keeps a new playlist and returns it.
+  LocalPlaylist addPlaylist({required String name, required List<SongItem> songs, String? author, String? cover}) {
+    final now = DateTime.now();
+    final playlist = LocalPlaylist(
+      id: 'local-${now.microsecondsSinceEpoch}',
+      name: name,
+      author: author,
+      cover: cover,
+      songs: List.unmodifiable(songs),
+      at: now,
+    );
+    _changed(state.copyWith(playlists: [playlist, ...state.playlists]));
+    return playlist;
+  }
+
+  void removePlaylist(String id) =>
+      _changed(state.copyWith(playlists: state.playlists.where((p) => p.id != id).toList()));
 
   void recordListen(SongItem song, int playedMs) {
     final history = [ListenEvent(song, DateTime.now(), playedMs), ...state.history];
